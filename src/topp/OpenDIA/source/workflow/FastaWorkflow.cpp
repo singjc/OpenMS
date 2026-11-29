@@ -109,8 +109,7 @@ namespace OpenMS::OpenDIA
                       "\nmz=" + number(c.min_mz) + "-" + number(c.max_mz) + "\nfixed=" + join(c.fixed_mods) + "\nvariable=" +
                       join(c.variable_mods) + "\nmax_variable=" + std::to_string(c.max_variable_mods) + "\ninstrument=" + p.instrument +
                       "\nnce=" + number(p.nce) + "\nim=" + (p.predict_im ? "1" : "0") + "\nfragment_mz=" + number(f.min_mz) + "-" +
-                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\n" +
-                      (f.predicted_survey ? "predicted_survey=1\n" : "") +
+                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=1\n" +
                       modelKey(p, "peptdeep_rt_dynamic.onnx") + modelKey(p, "peptdeep_ms2_dynamic.onnx") +
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
@@ -162,7 +161,7 @@ namespace OpenMS::OpenDIA
       else
       {
         AnalysisLibrary lib = AnalysisLibrary::read(paths.candidates, "", log);
-        // Only the panel pairs (the leading precursors) calibrate: theoretical fragments carry no intensities.
+        // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated PLAN_SURVEY V1 design.
         const std::size_t panel = Preparation::surveyPanelPrecursors(paths.candidates);
         std::erase_if(lib.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
         say("FASTA survey: library precursors=" + std::to_string(lib.precursors.size()) + " calibration pairs=" +
@@ -226,7 +225,7 @@ namespace OpenMS::OpenDIA
     paths.search = stem + ".library.search.parquet";
     const std::string final_key = (survey_key.empty() ? candidates_key : survey_key) + "final=2\nprefilter_pairs=" +
                                   std::to_string(options.prefilter_pairs) + "\nfragments=" + std::to_string(f.count) + "\nmin_fragments=" +
-                                  std::to_string(f.min_count) + "\n" + (options.survey_pool ? "survey_pool=1\n" : "");
+                                  std::to_string(f.min_count) + "\nsurvey_pool=1\n";
     if (cached(paths.library, final_key) && cached(paths.search, final_key))
     {
       say("FASTA library: reusing " + paths.library);
@@ -235,7 +234,6 @@ namespace OpenMS::OpenDIA
     std::vector<bool> keep;
     if (options.prefilter_pairs > 0)
     {
-      if (options.survey_pool)
       {
         // PLAN_SURVEY +pool: the target's modified sequence and proteins per pair, from the survey library.
         struct Targets final : LibraryVisitor
