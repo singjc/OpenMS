@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #include <workflow/FastaWorkflow.h>
 
 #include <scoring/Scorer.h>
@@ -189,7 +192,7 @@ namespace OpenMS::OpenDIA
       else
       {
         AnalysisLibrary lib = AnalysisLibrary::read(paths.candidates, "", log);
-        // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated PLAN_SURVEY V1 design.
+        // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated design.
         const std::size_t panel = Preparation::surveyPanelPrecursors(paths.candidates);
         std::erase_if(lib.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
         say("FASTA survey: library precursors=" + std::to_string(lib.precursors.size()) + " calibration pairs=" +
@@ -259,7 +262,7 @@ namespace OpenMS::OpenDIA
     if (options.prefilter_pairs > 0)
     {
       {
-        // PLAN_SURVEY +pool: the target's modified sequence and proteins per pair, from the survey library.
+        // Pooled survey: the target's modified sequence and proteins per pair, from the survey library.
         struct Targets final : LibraryVisitor
         {
           std::vector<std::string> sequence;

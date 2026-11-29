@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #pragma once
 
 #include <library/preparation/FastaLibrary.h>
@@ -14,7 +17,7 @@
 
 namespace OpenMS::OpenDIA
 {
-  /// Settings of a FASTA library (PLAN_FASTA).
+  /// Settings of a FASTA library.
   struct FastaLibraryOptions
   {
     std::string fasta;
@@ -25,7 +28,7 @@ namespace OpenMS::OpenDIA
     std::size_t prefilter_pairs = 0;               ///< K: pairs kept by the survey (0 = no prefilter).
     std::size_t panel_pairs = 40000;               ///< Calibration panel pairs of the survey library.
     bool survey_only = false;                      ///< Stop after the survey statistics (design stage).
-    /// PLAN_SURVEY: also write <stem>.survey.features.tsv, the best survey candidate's features per precursor and run.
+    /// Also write <stem>.survey.features.tsv, the best survey candidate's features per precursor and run.
     bool survey_features = false;
   };
 
