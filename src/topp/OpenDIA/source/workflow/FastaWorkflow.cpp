@@ -109,7 +109,7 @@ namespace OpenMS::OpenDIA
                       "\nmz=" + number(c.min_mz) + "-" + number(c.max_mz) + "\nfixed=" + join(c.fixed_mods) + "\nvariable=" +
                       join(c.variable_mods) + "\nmax_variable=" + std::to_string(c.max_variable_mods) + "\ninstrument=" + p.instrument +
                       "\nnce=" + number(p.nce) + "\nim=" + (p.predict_im ? "1" : "0") + "\nfragment_mz=" + number(f.min_mz) + "-" +
-                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\n" +
+                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=1\n" +
                       modelKey(p, "peptdeep_rt_dynamic.onnx") + modelKey(p, "peptdeep_ms2_dynamic.onnx") +
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
@@ -139,7 +139,8 @@ namespace OpenMS::OpenDIA
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
-                   "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) + "\n";
+                   "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) + "\n" +
+                   (run_options.survey_normalized_coelution ? "normalized_coelution=1\n" : "");
       for (const auto& run : runs)
       {
         std::error_code error;
@@ -160,7 +161,7 @@ namespace OpenMS::OpenDIA
       else
       {
         AnalysisLibrary lib = AnalysisLibrary::read(paths.candidates, "", log);
-        // Only the panel pairs (the leading precursors) calibrate: theoretical fragments carry no intensities.
+        // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated PLAN_SURVEY V1 design.
         const std::size_t panel = Preparation::surveyPanelPrecursors(paths.candidates);
         std::erase_if(lib.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
         say("FASTA survey: library precursors=" + std::to_string(lib.precursors.size()) + " calibration pairs=" +
@@ -174,6 +175,13 @@ namespace OpenMS::OpenDIA
           pairs = std::max(pairs, pair_of[i] + 1);
         }
         std::vector<double> best_target(pairs, 0.0), best_decoy(pairs, 0.0);
+        std::ofstream features;
+        if (options.survey_features)
+        {
+          features.open(stem + ".survey.features.tsv");
+          features.precision(9);
+          features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
+        }
         for (std::size_t r = 0; r < runs.size(); ++r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
@@ -183,6 +191,11 @@ namespace OpenMS::OpenDIA
           {
             auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];
             best = std::max(best, s.coelution[i]);
+            const auto& c = s.best[i];
+            if (features.is_open() && c.precursor != UINT32_MAX)
+              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << '\t'
+                       << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
+                       << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
           }
         }
         std::vector<std::string> traml(pairs);
@@ -212,7 +225,7 @@ namespace OpenMS::OpenDIA
     paths.search = stem + ".library.search.parquet";
     const std::string final_key = (survey_key.empty() ? candidates_key : survey_key) + "final=2\nprefilter_pairs=" +
                                   std::to_string(options.prefilter_pairs) + "\nfragments=" + std::to_string(f.count) + "\nmin_fragments=" +
-                                  std::to_string(f.min_count) + "\n";
+                                  std::to_string(f.min_count) + "\nsurvey_pool=1\n";
     if (cached(paths.library, final_key) && cached(paths.search, final_key))
     {
       say("FASTA library: reusing " + paths.library);
@@ -221,6 +234,31 @@ namespace OpenMS::OpenDIA
     std::vector<bool> keep;
     if (options.prefilter_pairs > 0)
     {
+      {
+        // PLAN_SURVEY +pool: the target's modified sequence and proteins per pair, from the survey library.
+        struct Targets final : LibraryVisitor
+        {
+          std::vector<std::string> sequence;
+          std::vector<std::vector<std::string>> proteins;
+          std::string_view last;
+          void reset() override { sequence.clear(); proteins.clear(); last = {}; }
+          void fragment(const FragmentView& f, const PrecursorView& c) override
+          {
+            if (c.id == last) return;
+            last = c.id;
+            if (f.decoy) return;
+            const std::size_t k = std::stoull(std::string(c.id)) / 2;
+            if (k >= sequence.size()) { sequence.resize(k + 1); proteins.resize(k + 1); }
+            sequence[k] = c.sequence;
+            proteins[k].assign(c.proteins->begin(), c.proteins->end());
+          }
+        } targets;
+        visitParquetLibrary(paths.candidates, targets);
+        targets.sequence.resize(statistic.size());
+        targets.proteins.resize(statistic.size());
+        statistic = Preparation::pooledStatistic(statistic, targets.sequence, targets.proteins);
+        say("FASTA prefilter: pooled statistic (charge siblings + 0.5 x protein top-3)");
+      }
       const auto selected = Preparation::selectPairs(statistic, tie, options.prefilter_pairs);
       keep.assign(statistic.size(), false);
       for (const auto k : selected) keep[k] = true;
