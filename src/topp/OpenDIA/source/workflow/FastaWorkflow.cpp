@@ -114,6 +114,27 @@ namespace OpenMS::OpenDIA
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
     const std::string candidates_key = key;
+    paths.library = stem + ".library.parquet";
+    paths.search = stem + ".library.search.parquet";
+    const auto final_key_of = [&](const std::string& base)
+    {
+      return base + "final=2\nprefilter_pairs=" + std::to_string(options.prefilter_pairs) + "\nfragments=" + std::to_string(f.count) +
+             "\nmin_fragments=" + std::to_string(f.min_count) + "\nsurvey_pool=1\n";
+    };
+    const std::vector<std::pair<std::string, std::string>> final_meta{
+      {"opendia.fasta.source", fs::absolute(options.fasta).string()}, {"opendia.fasta.prefilter_pairs", std::to_string(options.prefilter_pairs)}};
+    const auto finish = [&](const Preparation::FinalLibraryStats& stats, const std::string& final_key)
+    {
+      if (stats.pairs_out == 0) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA library has no pairs", paths.library);
+      writeKey(paths.library, final_key);
+      writeKey(paths.search, final_key);
+    };
+    const bool direct = options.prefilter_pairs == 0 && !options.survey_only;
+    if (direct && cached(paths.library, final_key_of(candidates_key)) && cached(paths.search, final_key_of(candidates_key)))
+    {
+      say("FASTA library: reusing " + paths.library);
+      return paths;
+    }
     if (cached(paths.candidates, key))
     {
       say("FASTA library: reusing " + paths.candidates);
@@ -124,6 +145,13 @@ namespace OpenMS::OpenDIA
       if (set.pairs() == 0) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA gives no target-decoy pairs", options.fasta);
       Preparation::predictCoordinates(set, p, log);
       const auto panel = Preparation::calibrationPanel(set, options.panel_pairs);
+      if (direct)
+      {
+        // K = 0 uses no survey: skip the survey library and its MS2 prediction of every pair (the same kept pairs and key).
+        paths.candidates.clear();
+        finish(Preparation::writeFinalLibrary(set, panel, p, f, paths.library, paths.search, final_meta, log), final_key_of(candidates_key));
+        return paths;
+      }
       Preparation::writeSurveyLibrary(set, panel, p, f, paths.candidates, {{"opendia.fasta.source", fs::absolute(options.fasta).string()}}, log);
       writeKey(paths.candidates, key);
     }
@@ -221,11 +249,7 @@ namespace OpenMS::OpenDIA
     }
 
     // 3. Final library for the selected pairs.
-    paths.library = stem + ".library.parquet";
-    paths.search = stem + ".library.search.parquet";
-    const std::string final_key = (survey_key.empty() ? candidates_key : survey_key) + "final=2\nprefilter_pairs=" +
-                                  std::to_string(options.prefilter_pairs) + "\nfragments=" + std::to_string(f.count) + "\nmin_fragments=" +
-                                  std::to_string(f.min_count) + "\nsurvey_pool=1\n";
+    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key);
     if (cached(paths.library, final_key) && cached(paths.search, final_key))
     {
       say("FASTA library: reusing " + paths.library);
@@ -268,11 +292,8 @@ namespace OpenMS::OpenDIA
     }
     const auto stats = Preparation::writeFinalLibrary(
       paths.candidates, [&](std::size_t k) { return keep.empty() || (k < keep.size() && keep[k]); }, p, f, paths.library, paths.search,
-      {{"opendia.fasta.source", fs::absolute(options.fasta).string()}, {"opendia.fasta.prefilter_pairs", std::to_string(options.prefilter_pairs)}},
-      log);
-    if (stats.pairs_out == 0) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA library has no pairs", paths.library);
-    writeKey(paths.library, final_key);
-    writeKey(paths.search, final_key);
+      final_meta, log);
+    finish(stats, final_key);
     return paths;
   }
 }
