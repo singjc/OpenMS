@@ -151,8 +151,8 @@ namespace OpenMS::OpenDIA
       Statement count(d, "SELECT COUNT(*) FROM TRANSITION;");
       if (count.step()) transitions = static_cast<std::size_t>(sqlite3_column_int64(count.stmt, 0));
     }
-    // The query of the OpenMS PQP reader (same joins and, for small libraries, the same explicit order), so the row
-    // order and with it every downstream ordering is unchanged. Unused columns are kept to keep the plan identical.
+    // The query mirrors the OpenMS PQP reader (same joins and, for small libraries, the same explicit order), so the row
+    // order and with it every downstream ordering is unchanged. Unused columns are retained for a consistent query.
     const bool drift_time = columnExists(d, "PRECURSOR", "LIBRARY_DRIFT_TIME");
     const bool gene = tableExists(d, "GENE") && tableHasRows(d, "GENE");
     const bool peptidoforms = tableExists(d, "TRANSITION_PEPTIDE_MAPPING") && tableHasRows(d, "TRANSITION_PEPTIDE_MAPPING");

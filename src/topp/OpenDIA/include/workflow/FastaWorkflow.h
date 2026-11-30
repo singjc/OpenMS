@@ -27,7 +27,7 @@ namespace OpenMS::OpenDIA
     Preparation::FragmentOptions fragments;
     std::size_t prefilter_pairs = 0;               ///< K: pairs kept by the survey (0 = no prefilter).
     std::size_t panel_pairs = 40000;               ///< Calibration panel pairs of the survey library.
-    bool survey_only = false;                      ///< Stop after the survey statistics (design stage).
+    bool survey_only = false;                      ///< Stop after the survey statistics.
     /// Also write <stem>.survey.features.tsv, the best survey candidate's features per precursor and run.
     bool survey_features = false;
   };
