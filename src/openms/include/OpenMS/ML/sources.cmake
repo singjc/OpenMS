@@ -6,6 +6,7 @@ set(sources_list_h
     # Constants mirrored from peptdeep plus small helpers over them. Header-only and free of
     # ONNX, and ProSE registers the same 'peptdeep:instrument' values with and without ONNX
     # support, so an ini file stays portable between the two builds.
+    FoundationPredictor.h
     PEPTDEEP/PeptDeepUtils.h
 )
 
