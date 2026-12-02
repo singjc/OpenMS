@@ -13,6 +13,7 @@ set(concept_executables_list
   LogConfigHandler_test
   LogStream_test
   Multithreading_test
+  FoundationPredictor_test
   UniqueIdGenerator_test
   UniqueIdIndexer_test
   UniqueIdInterface_test
