@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -125,6 +126,41 @@ namespace OpenMS
       std::vector<float> collision_cross_sections;
       std::vector<std::vector<float>> ms2_intensities;
     };
+
+    /**
+      @brief Per-peptide scalar context for the Foundation v3 graph.
+
+      An unset field is encoded as value 0 with its presence flag 0, matching
+      the Redeem featurizer convention for unknown context.
+    */
+    struct OPENMS_DLLAPI FoundationContext
+    {
+      std::optional<double> charge;
+      std::optional<double> precursor_mz;
+      std::optional<double> nce;
+      std::optional<uint32_t> instrument_id;
+    };
+
+    /**
+      @brief Build the eight Foundation v3 context tensors in FoundationV3::ContextField order.
+
+      Use FoundationV3::inputNames() for the matching ONNX input names.
+      @throws Exception::IllegalArgument if @p contexts is empty.
+    */
+    OPENMS_DLLAPI std::vector<FoundationTensor> foundationContextTensors(const std::vector<FoundationContext>& contexts);
+
+    /// Train-time standardization of RT and CCS targets (value = raw * std + mean).
+    struct OPENMS_DLLAPI FoundationTargetNormalization
+    {
+      double rt_mean = 0.0;
+      double rt_standard_deviation = 1.0;
+      double ccs_mean = 0.0;
+      double ccs_standard_deviation = 1.0;
+    };
+
+    /// Map standardized RT and CCS model outputs back to physical units in place. MS2 is unchanged.
+    OPENMS_DLLAPI void denormalizeFoundationPrediction(FoundationPrediction& prediction,
+                                                       const FoundationTargetNormalization& normalization);
 
     class OPENMS_DLLAPI FoundationPredictor
     {

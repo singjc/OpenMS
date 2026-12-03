@@ -10,6 +10,9 @@
 
 #include <OpenMS/CONCEPT/Types.h>
 
+#include <string>
+#include <vector>
+
 namespace OpenMS
 {
   namespace ML
@@ -38,6 +41,34 @@ namespace OpenMS
         NcePresent = 6,
         InstrumentPresent = 7
       };
+
+      /// ONNX input name of a context field.
+      inline const char* contextFieldName(ContextField field)
+      {
+        switch (field)
+        {
+          case ContextField::InstrumentIds: return "instrument_ids";
+          case ContextField::Charge: return "charge";
+          case ContextField::ChargePresent: return "charge_present";
+          case ContextField::PrecursorMz: return "precursor_mz";
+          case ContextField::PrecursorMzPresent: return "precursor_mz_present";
+          case ContextField::Nce: return "nce";
+          case ContextField::NcePresent: return "nce_present";
+          case ContextField::InstrumentPresent: return "instrument_present";
+        }
+        return "";
+      }
+
+      /// The thirteen ONNX input names in FoundationTensorBatch::toFoundationInput() order.
+      inline std::vector<std::string> inputNames()
+      {
+        std::vector<std::string> names{"atom_features", "adjacency", "atom_mask", "residue_ids", "residue_mask"};
+        for (Size i = 0; i < CONTEXT_TENSOR_COUNT; ++i) names.emplace_back(contextFieldName(static_cast<ContextField>(i)));
+        return names;
+      }
+
+      /// The ONNX output names in the default FoundationOutputMapping order.
+      inline std::vector<std::string> outputNames() { return {"rt", "ccs", "ms2"}; }
 
       constexpr Size atomFeaturesSize(Size batch_size)
       {

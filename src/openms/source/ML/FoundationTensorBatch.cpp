@@ -187,5 +187,39 @@ namespace OpenMS
       }
       return FoundationTensorBridgeResult{{out}};
     }
+      std::vector<FoundationTensor> foundationContextTensors(const std::vector<FoundationContext>& contexts)
+    {
+      if (contexts.empty()) throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Foundation context batch must be non-empty.");
+      const std::vector<int64_t> shape{static_cast<int64_t>(contexts.size())};
+      std::vector<FoundationTensor> out(FoundationV3::CONTEXT_TENSOR_COUNT);
+      std::vector<uint32_t> instrument_ids;
+      std::array<std::vector<float>, FoundationV3::CONTEXT_TENSOR_COUNT> f;
+      using F = FoundationV3::ContextField;
+      const auto at = [](F field) { return static_cast<Size>(field); };
+      for (const FoundationContext& c : contexts)
+      {
+        instrument_ids.push_back(c.instrument_id.value_or(0U));
+        f[at(F::InstrumentPresent)].push_back(c.instrument_id ? 1.0F : 0.0F);
+        f[at(F::Charge)].push_back(static_cast<float>(c.charge.value_or(0.0)));
+        f[at(F::ChargePresent)].push_back(c.charge ? 1.0F : 0.0F);
+        f[at(F::PrecursorMz)].push_back(static_cast<float>(c.precursor_mz.value_or(0.0)));
+        f[at(F::PrecursorMzPresent)].push_back(c.precursor_mz ? 1.0F : 0.0F);
+        f[at(F::Nce)].push_back(static_cast<float>(c.nce.value_or(0.0)));
+        f[at(F::NcePresent)].push_back(c.nce ? 1.0F : 0.0F);
+      }
+      for (Size i = 0; i < out.size(); ++i)
+      {
+        out[i].shape = shape;
+        if (i == at(F::InstrumentIds)) { out[i].dtype = FoundationTensorDType::UINT32; out[i].values = instrument_ids; }
+        else { out[i].dtype = FoundationTensorDType::FLOAT32; out[i].values = std::move(f[i]); }
+      }
+      return out;
+    }
+
+    void denormalizeFoundationPrediction(FoundationPrediction& prediction, const FoundationTargetNormalization& n)
+    {
+      for (float& v : prediction.retention_times) v = static_cast<float>(v * n.rt_standard_deviation + n.rt_mean);
+      for (float& v : prediction.collision_cross_sections) v = static_cast<float>(v * n.ccs_standard_deviation + n.ccs_mean);
+    }
   }
 }

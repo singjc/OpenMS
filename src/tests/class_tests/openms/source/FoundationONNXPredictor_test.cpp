@@ -7,6 +7,7 @@
 #include <OpenMS/ML/FoundationV3Layout.h>
 
 #include <type_traits>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -182,6 +183,72 @@ START_SECTION(AASequence bridge matches Redeem golden graph tensors)
     ++compared;
   }
   TEST_EQUAL(compared, 4)
+END_SECTION
+
+START_SECTION(foundationContextTensors and denormalizeFoundationPrediction)
+  using OpenMS::ML::FoundationV3::ContextField;
+  OpenMS::ML::FoundationContext known;
+  known.charge = 2; known.precursor_mz = 500.0; known.nce = 30.0; known.instrument_id = 3U;
+  const auto t = OpenMS::ML::foundationContextTensors({known, OpenMS::ML::FoundationContext{}});
+  TEST_EQUAL(t.size(), 8)
+  const auto f = [&](ContextField c) { return std::get<std::vector<float>>(t[static_cast<OpenMS::Size>(c)].values); };
+  const auto& ids = std::get<std::vector<uint32_t>>(t[static_cast<OpenMS::Size>(ContextField::InstrumentIds)].values);
+  TEST_EQUAL(ids[0], 3) TEST_EQUAL(ids[1], 0)
+  TEST_REAL_SIMILAR(f(ContextField::Charge)[0], 2.0) TEST_REAL_SIMILAR(f(ContextField::ChargePresent)[1], 0.0)
+  TEST_REAL_SIMILAR(f(ContextField::PrecursorMz)[0], 500.0) TEST_REAL_SIMILAR(f(ContextField::NcePresent)[0], 1.0)
+  TEST_REAL_SIMILAR(f(ContextField::InstrumentPresent)[0], 1.0) TEST_REAL_SIMILAR(f(ContextField::InstrumentPresent)[1], 0.0)
+  TEST_EQUAL(t[0].shape.front(), 2)
+  const auto names = OpenMS::ML::FoundationV3::inputNames();
+  TEST_EQUAL(names.size(), 13) TEST_EQUAL(names[5], "instrument_ids") TEST_EQUAL(names[12], "instrument_present")
+  TEST_EXCEPTION(OpenMS::Exception::IllegalArgument, OpenMS::ML::foundationContextTensors({}))
+
+  OpenMS::ML::FoundationPrediction p; p.retention_times = {-1.0F}; p.collision_cross_sections = {1.0F};
+  OpenMS::ML::denormalizeFoundationPrediction(p, {50.0, 20.0, 400.0, 100.0});
+  TEST_REAL_SIMILAR(p.retention_times[0], 30.0) TEST_REAL_SIMILAR(p.collision_cross_sections[0], 500.0)
+END_SECTION
+
+// Opt-in: OPENMS_FOUNDATION_ONNX_MODEL=<foundation_v3_seed20261006.onnx>
+//         OPENMS_FOUNDATION_PARITY_DIR=<parity/v3_seed20261006> (raw float32 native_rt, native_ccs, native_ms2 from Redeem)
+START_SECTION(end-to-end AASequence -> ONNX -> decoded predictions match Redeem native)
+  const char* model = std::getenv("OPENMS_FOUNDATION_ONNX_MODEL");
+  const char* parity = std::getenv("OPENMS_FOUNDATION_PARITY_DIR");
+  if (model == nullptr || parity == nullptr)
+  {
+    STATUS("skipped: set OPENMS_FOUNDATION_ONNX_MODEL and OPENMS_FOUNDATION_PARITY_DIR")
+  }
+  else
+  {
+    const auto read = [&](const std::string& name) {
+      std::ifstream in(std::filesystem::path(parity) / name, std::ios::binary);
+      std::vector<float> v((std::filesystem::file_size(std::filesystem::path(parity) / name)) / sizeof(float));
+      in.read(reinterpret_cast<char*>(v.data()), static_cast<std::streamsize>(v.size() * sizeof(float)));
+      return v;
+    };
+    // The parity case: PEPTIDEK, charge 2, precursor m/z 500, NCE 30, unknown instrument.
+    auto batch = OpenMS::ML::foundationTensorBatchFromAASequences({OpenMS::AASequence::fromString("PEPTIDEK")}).batch();
+    OpenMS::ML::FoundationContext context; context.charge = 2; context.precursor_mz = 500.0; context.nce = 30.0;
+    batch.context_tensors = OpenMS::ML::foundationContextTensors({context});
+
+    // Featurized graph inputs must equal the tensors Redeem fed to its native model.
+    const auto close = [](const std::vector<float>& a, const std::vector<float>& b, double tol) {
+      if (a.size() != b.size()) return false;
+      for (OpenMS::Size i = 0; i < a.size(); ++i) if (std::abs(a[i] - b[i]) > tol) return false;
+      return true;
+    };
+    TEST_TRUE(close(batch.atom_features, read("atom_features"), 1e-6))
+    TEST_TRUE(close(batch.adjacency, read("adjacency"), 1e-6))
+    TEST_TRUE(close(batch.atom_mask, read("atom_mask"), 0.0))
+
+    OpenMS::ML::FoundationONNXPredictor predictor(model, OpenMS::ML::FoundationV3::inputNames(), OpenMS::ML::FoundationV3::outputNames());
+    auto prediction = predictor.predict(batch.toFoundationInput());
+    // target_normalization of checkpoint student_compact_v3_seed20261006 (metadata.yaml).
+    OpenMS::ML::denormalizeFoundationPrediction(prediction, {51.75197348460411, 22.014160822645533, 458.4474824107793, 105.58183846308388});
+    TOLERANCE_ABSOLUTE(1e-3)
+    TEST_REAL_SIMILAR(prediction.retention_times[0], read("native_rt")[0])
+    TEST_REAL_SIMILAR(prediction.collision_cross_sections[0], read("native_ccs")[0])
+    TEST_EQUAL(prediction.ms2_intensities.size(), 1)
+    TEST_TRUE(close(prediction.ms2_intensities[0], read("native_ms2"), 1e-4))
+  }
 END_SECTION
 
 END_TEST
