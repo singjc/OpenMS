@@ -9,6 +9,9 @@
 #include <type_traits>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <sstream>
+#include <OpenMS/CHEMISTRY/AASequence.h>
 
 START_TEST(FoundationONNXPredictor, "$Id$")
 
@@ -111,6 +114,74 @@ START_SECTION(Foundation v3 parity cases preserve explicit context)
   }
   TEST_EQUAL(case_count, 5)
   TEST_TRUE(saw_unknown_context)
+END_SECTION
+
+START_SECTION(AASequence bridge matches Redeem golden graph tensors)
+  const auto data_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "data";
+  auto split = [](const std::string& s, char d) { std::vector<std::string> out; std::string item; std::istringstream in(s); while (std::getline(in, item, d)) out.push_back(item); if (!s.empty() && s.back() == d) out.emplace_back(); return out; };
+  // case_id -> tensor -> (size, sparse index->value)
+  std::map<std::string, std::map<std::string, std::pair<size_t, std::map<size_t, double>>>> golden;
+  {
+    std::ifstream in(data_dir / "foundation_v3_golden_tensors.tsv");
+    TEST_TRUE(in.good())
+    std::string line; bool header = true;
+    while (std::getline(in, line))
+    {
+      if (line.empty() || line.front() == '#') continue;
+      if (header) { header = false; continue; }
+      const auto f = split(line, '\t');
+      auto& t = golden[f[0]][f[1]];
+      t.first = std::stoul(f[2]);
+      if (f.size() > 3 && !f[3].empty()) for (const auto& kv : split(f[3], ',')) { const auto eq = kv.find('='); t.second[std::stoul(kv.substr(0, eq))] = std::stod(kv.substr(eq + 1)); }
+    }
+  }
+  std::ifstream cases(data_dir / "foundation_v3_cases.tsv");
+  std::string line; bool header = true; OpenMS::Size compared = 0;
+  while (std::getline(cases, line))
+  {
+    if (line.empty() || line.front() == '#') continue;
+    if (header) { header = false; continue; }
+    const auto f = split(line, '\t');
+    // Translate the Redeem fixture modification encoding into an OpenMS peptide string.
+    std::vector<std::string> suffix(f[1].size());
+    std::string nterm;
+    if (!f[2].empty()) for (const auto& m : split(f[2], ';'))
+    {
+      const auto p = split(m, ':');
+      const std::string tag = p[1] == "UniMod" ? "(UniMod:" + p[2] + ")" : "[+" + p[2] + "]";
+      if (p[0] == "N-term") nterm = "." + tag; else suffix[std::stoul(p[0])] += tag;
+    }
+    std::string seq = nterm;
+    for (OpenMS::Size i = 0; i < f[1].size(); ++i) seq += f[1][i] + suffix[i];
+    const auto result = OpenMS::ML::foundationTensorBatchFromAASequences({OpenMS::AASequence::fromString(seq)});
+    TEST_TRUE(result.hasValue())
+    if (!result.hasValue()) continue;
+    const auto& b = result.batch();
+    const auto& g = golden.at(f[0]);
+    auto check = [&](const std::string& name, const auto& actual, double tol)
+    {
+      const auto& [size, nz] = g.at(name);
+      TEST_EQUAL(actual.size(), size)
+      OpenMS::Size mismatches = 0;
+      for (size_t i = 0; i < std::min<size_t>(size, actual.size()); ++i)
+      {
+        const auto it = nz.find(i);
+        const double expected = it == nz.end() ? 0.0 : it->second;
+        if (std::abs(static_cast<double>(actual[i]) - expected) > tol)
+        {
+          if (mismatches++ < 10) std::cerr << "golden mismatch " << f[0] << " " << name << "[" << i << "] expected " << expected << " got " << actual[i] << "\n";
+        }
+      }
+      TEST_EQUAL(mismatches, 0)
+    };
+    check("residue_ids", b.residue_ids, 0.0);
+    check("residue_mask", b.residue_mask, 0.0);
+    check("atom_mask", b.atom_mask, 0.0);
+    check("adjacency", b.adjacency, 1e-6);
+    check("atom_features", b.atom_features, 1e-6);
+    ++compared;
+  }
+  TEST_EQUAL(compared, 4)
 END_SECTION
 
 END_TEST

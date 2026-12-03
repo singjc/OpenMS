@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string_view>
 
 namespace OpenMS
@@ -44,10 +45,11 @@ namespace OpenMS
       void bond(Graph& g, Size a, Size b, float order = 1.0F) { g.bonds.push_back({a, b, order}); }
       Graph graph(char aa)
       {
-        Graph g{{atom(7, true, false, true, true), atom(6, true), atom(6, true), atom(8, false, false, false, true)},
+        Graph g{{atom(7, true, false, true, true), atom(6, true), atom(6, true), atom(8, true, false, false, true)},
                 {{0, 1, 1.0F}, {1, 2, 1.0F}, {2, 3, 2.0F}}};
         auto c = [&]() { add(g, 6); return g.atoms.size() - 1; };
         auto o = [&]() { add(g, 8, false, true, true); return g.atoms.size() - 1; };
+        auto oa = [&]() { add(g, 8, false, false, true); return g.atoms.size() - 1; }; // acceptor-only carbonyl/carboxyl O
         switch (aa)
         {
           case 'G': break;
@@ -59,10 +61,10 @@ namespace OpenMS
           case 'T': { auto x=c(), y=o(), z=c(); bond(g,1,x); bond(g,x,y); bond(g,x,z); break; }
           case 'C': { auto x=c(); add(g,16,false,true,true); auto y=g.atoms.size()-1; bond(g,1,x); bond(g,x,y); break; }
           case 'M': { auto x=c(), y=c(); add(g,16,false,false,true); auto z=g.atoms.size()-1; auto w=c(); bond(g,1,x); bond(g,x,y); bond(g,y,z); bond(g,z,w); break; }
-          case 'D': { auto x=c(), y=c(); auto z=o(), w=o(); bond(g,1,x); bond(g,x,y); bond(g,y,z,2); bond(g,y,w); break; }
-          case 'E': { auto x=c(), y=c(), z=c(); auto u=o(), v=o(); bond(g,1,x); bond(g,x,y); bond(g,y,z); bond(g,z,u,2); bond(g,z,v); break; }
-          case 'N': { auto x=c(), y=c(); auto z=o(); add(g,7,false,true,true); auto w=g.atoms.size()-1; bond(g,1,x); bond(g,x,y); bond(g,y,z,2); bond(g,y,w); break; }
-          case 'Q': { auto x=c(), y=c(), z=c(); auto u=o(); add(g,7,false,true,true); auto v=g.atoms.size()-1; bond(g,1,x); bond(g,x,y); bond(g,y,z); bond(g,z,u,2); bond(g,z,v); break; }
+          case 'D': { auto x=c(), y=c(); auto z=oa(), w=oa(); bond(g,1,x); bond(g,x,y); bond(g,y,z,2); bond(g,y,w); break; }
+          case 'E': { auto x=c(), y=c(), z=c(); auto u=oa(), v=oa(); bond(g,1,x); bond(g,x,y); bond(g,y,z); bond(g,z,u,2); bond(g,z,v); break; }
+          case 'N': { auto x=c(), y=c(); auto z=oa(); add(g,7,false,true,true); auto w=g.atoms.size()-1; bond(g,1,x); bond(g,x,y); bond(g,y,z,2); bond(g,y,w); break; }
+          case 'Q': { auto x=c(), y=c(), z=c(); auto u=oa(); add(g,7,false,true,true); auto v=g.atoms.size()-1; bond(g,1,x); bond(g,x,y); bond(g,y,z); bond(g,z,u,2); bond(g,z,v); break; }
           case 'K': { Size p=1; for (int i=0;i<4;++i) { auto x=c(); bond(g,p,x); p=x; } add(g,7,false,true,true); bond(g,p,g.atoms.size()-1); break; }
           case 'R': { auto x=c(), y=c(), z=c(); add(g,7,false,true,true); auto n1=g.atoms.size()-1; auto cz=c(); add(g,7,false,true,true); auto n2=g.atoms.size()-1; add(g,7,false,true,true); auto n3=g.atoms.size()-1; for (auto [a,b] : std::array<std::pair<Size,Size>,5>{{{1,x},{x,y},{y,z},{z,n1},{n1,cz}}}) bond(g,a,b); bond(g,cz,n2,1.5F); bond(g,cz,n3,1.5F); break; }
           case 'H': { auto x=c(); add(g,6,true); auto y=g.atoms.size()-1; add(g,7,true,true,true); auto n1=g.atoms.size()-1; add(g,6,true); auto z=g.atoms.size()-1; add(g,7,true,true,true); auto n2=g.atoms.size()-1; add(g,6,true); auto w=g.atoms.size()-1; bond(g,1,x); bond(g,x,y); bond(g,y,n1,1.5F); bond(g,n1,z,1.5F); bond(g,z,n2,1.5F); bond(g,n2,w,1.5F); bond(g,w,y,1.5F); break; }
@@ -96,6 +98,61 @@ namespace OpenMS
         if (s == "Oxidation") return 35;
         return 0;
       }
+      std::optional<Size> sideChain(const Graph& g, int element, bool last = false)
+      {
+        std::optional<Size> found;
+        for (Size i = 0; i < g.atoms.size(); ++i) if (g.atoms[i].element == element && !g.atoms[i].backbone) { found = i; if (!last) break; }
+        return found;
+      }
+      void acetylate(Graph& g, Size n)
+      {
+        g.atoms[n].acceptor = false;
+        add(g, 6); const Size c = g.atoms.size() - 1;
+        add(g, 8, false, false, true); const Size o = g.atoms.size() - 1;
+        add(g, 6); const Size m = g.atoms.size() - 1;
+        bond(g, n, c); bond(g, c, o, 2); bond(g, c, m);
+      }
+      void addPseudo(Graph& g, float mass)
+      {
+        add(g, 0); g.atoms.back().pseudo_mass = mass; bond(g, 1, g.atoms.size() - 1);
+      }
+      /// Mirrors Redeem exact_graph_modification + apply_exact_modification; false => pseudo-mass fallback.
+      bool applyExact(Graph& g, char aa, int id, char site)
+      {
+        if (site == 'R' && id == 4 && aa == 'C')
+        {
+          const auto s = sideChain(g, 16); if (!s) return false;
+          add(g, 6); const Size m = g.atoms.size() - 1;
+          add(g, 6); const Size c = g.atoms.size() - 1;
+          add(g, 8, false, false, true); const Size o = g.atoms.size() - 1;
+          add(g, 7, false, true, false); const Size n = g.atoms.size() - 1;
+          bond(g, *s, m); bond(g, m, c); bond(g, c, o, 2); bond(g, c, n);
+          return true;
+        }
+        if (site == 'R' && id == 35 && aa == 'M')
+        {
+          const auto s = sideChain(g, 16); if (!s) return false;
+          add(g, 8, false, false, true); bond(g, *s, g.atoms.size() - 1);
+          return true;
+        }
+        if (site == 'R' && id == 7 && (aa == 'N' || aa == 'Q'))
+        {
+          const auto n = sideChain(g, 7); if (!n) return false;
+          auto& x = g.atoms[*n]; x.element = 8; x.aromatic = false; x.donor = false; x.acceptor = true; x.pseudo_mass = 0.0F;
+          return true;
+        }
+        if (site == 'N' && id == 1)
+        {
+          if (g.atoms.empty() || g.atoms[0].element != 7) return false;
+          acetylate(g, 0); return true;
+        }
+        if (site == 'R' && id == 1 && aa == 'K')
+        {
+          const auto n = sideChain(g, 7, true); if (!n) return false;
+          acetylate(g, *n); return true;
+        }
+        return false;
+      }
     }
 
     FoundationInput FoundationTensorBatch::toFoundationInput() const
@@ -120,7 +177,13 @@ namespace OpenMS
     {
       if (peptides.empty()) return FoundationTensorBridgeResult{{FoundationTensorBridgeError::ExplicitContextTensorsRequired}};
       constexpr Size l=FoundationV3::MAX_SEQUENCE_LENGTH, a=FoundationV3::MAX_ATOMS_PER_RESIDUE, f=FoundationV3::ATOM_FEATURE_DIMENSION; FoundationTensorBatch out; out.batch_size=peptides.size(); out.max_sequence_len=l; out.max_atoms_per_residue=a; out.atom_feature_dim=f; out.atom_features.assign(peptides.size()*l*a*f,0); out.adjacency.assign(peptides.size()*l*a*a,0); out.atom_mask.assign(peptides.size()*l*a,0); out.residue_ids.assign(peptides.size()*l,0); out.residue_mask.assign(peptides.size()*l,0);
-      for (Size b=0;b<peptides.size();++b) { const auto& p=peptides[b]; if (p.size()>l) throw Exception::IllegalArgument(__FILE__,__LINE__,OPENMS_PRETTY_FUNCTION,"peptide exceeds Foundation maximum length"); for(Size r=0;r<p.size();++r){ const auto& res=p.getResidue(r); const char aa=res.getOneLetterCode()[0]; Graph g=graph(aa); if(g.atoms.empty()||g.atoms.size()>a) throw Exception::IllegalArgument(__FILE__,__LINE__,OPENMS_PRETTY_FUNCTION,"unsupported or oversized Foundation residue graph"); const auto* mod=res.getModification(); const int id=unimod(mod); if(id==4&&aa=='C'){auto s=std::find_if(g.atoms.begin(),g.atoms.end(),[](const Atom& x){return x.element==16&&!x.backbone;}); if(s!=g.atoms.end()){auto si=static_cast<Size>(s-g.atoms.begin()); add(g,6);auto m=g.atoms.size()-1;add(g,6);auto c=g.atoms.size()-1;add(g,8,false,false,true);auto o=g.atoms.size()-1;add(g,7,false,true,false);auto n=g.atoms.size()-1;bond(g,si,m);bond(g,m,c);bond(g,c,o,2);bond(g,c,n);}} else if(id==35&&aa=='M'){add(g,8,false,false,true);bond(g,std::find_if(g.atoms.begin(),g.atoms.end(),[](const Atom& x){return x.element==16&&!x.backbone;})-g.atoms.begin(),g.atoms.size()-1);} else if(id==7&&(aa=='N'||aa=='Q')){auto it=std::find_if(g.atoms.begin(),g.atoms.end(),[](const Atom& x){return x.element==7&&!x.backbone;}); if(it!=g.atoms.end()){it->element=8;it->donor=false;it->acceptor=true;}} else if(id==1&&r==0){add(g,6);auto c=g.atoms.size()-1;add(g,8,false,false,true);auto o=g.atoms.size()-1;add(g,6);auto m=g.atoms.size()-1;bond(g,0,c);bond(g,c,o,2);bond(g,c,m);} else if(mod){add(g,0);auto x=g.atoms.size()-1;g.atoms[x].pseudo_mass=static_cast<float>(mod->getDiffMonoMass());bond(g,1,x);} out.residue_ids[b*l+r]=token(aa); out.residue_mask[b*l+r]=1; for(Size i=0;i<g.atoms.size();++i){const Size base=(((b*l+r)*a+i)*f);out.atom_mask[(b*l+r)*a+i]=1;for(Size k=0;k<f;++k)out.atom_features[base+k]=feature(g.atoms[i],k,r==0,r+1==p.size());} const Size adj=(b*l+r)*a*a; for(Size i=0;i<g.atoms.size();++i)out.adjacency[adj+i*a+i]=1; for(const auto& e:g.bonds){out.adjacency[adj+e.source*a+e.target]=e.order;out.adjacency[adj+e.target*a+e.source]=e.order;}}
+      for (Size b=0;b<peptides.size();++b) { const auto& p=peptides[b]; if (p.size()>l) throw Exception::IllegalArgument(__FILE__,__LINE__,OPENMS_PRETTY_FUNCTION,"peptide exceeds Foundation maximum length"); for(Size r=0;r<p.size();++r){ const auto& res=p.getResidue(r); const char aa=res.getOneLetterCode()[0]; Graph g=graph(aa); if(g.atoms.empty()||g.atoms.size()>a) throw Exception::IllegalArgument(__FILE__,__LINE__,OPENMS_PRETTY_FUNCTION,"unsupported or oversized Foundation residue graph"); std::vector<std::pair<const ResidueModification*,char>> mods; // 'N','R','C' attachment site, Redeem order: N-term, residue, C-term
+        if(r==0&&p.hasNTerminalModification()) mods.emplace_back(p.getNTerminalModification(),'N');
+        if(res.getModification()) mods.emplace_back(res.getModification(),'R');
+        if(r+1==p.size()&&p.hasCTerminalModification()) mods.emplace_back(p.getCTerminalModification(),'C');
+        for(const auto& [mod,site]:mods) if(!applyExact(g,aa,unimod(mod),site)) addPseudo(g,static_cast<float>(mod->getDiffMonoMass()));
+        if(g.atoms.size()>a) throw Exception::IllegalArgument(__FILE__,__LINE__,OPENMS_PRETTY_FUNCTION,"modified Foundation residue graph exceeds atom slots");
+        out.residue_ids[b*l+r]=token(aa); out.residue_mask[b*l+r]=1; for(Size i=0;i<g.atoms.size();++i){const Size base=(((b*l+r)*a+i)*f);out.atom_mask[(b*l+r)*a+i]=1;for(Size k=0;k<f;++k)out.atom_features[base+k]=feature(g.atoms[i],k,r==0,r+1==p.size());} const Size adj=(b*l+r)*a*a; for(Size i=0;i<g.atoms.size();++i)out.adjacency[adj+i*a+i]=1; for(const auto& e:g.bonds){out.adjacency[adj+e.source*a+e.target]=e.order;out.adjacency[adj+e.target*a+e.source]=e.order;}}
       }
       return FoundationTensorBridgeResult{{out}};
     }
