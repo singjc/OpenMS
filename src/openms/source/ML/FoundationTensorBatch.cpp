@@ -9,6 +9,7 @@
 #include <OpenMS/ML/FoundationPredictor.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
+#include <algorithm>
 namespace OpenMS
 {
   namespace ML
@@ -23,7 +24,10 @@ namespace OpenMS
       if (context_tensors.size() != context_tensor_count || batch_size == 0 || max_sequence_len == 0 ||
           max_atoms_per_residue == 0 || atom_feature_dim == 0 || atom_features.size() != expected_atom_features ||
           adjacency.size() != expected_adjacency || atom_mask.size() != atom_count || residue_ids.size() != residue_count ||
-          residue_mask.size() != residue_count)
+          residue_mask.size() != residue_count ||
+          std::any_of(context_tensors.begin(), context_tensors.end(), [this](const FoundationTensor& tensor) {
+            return tensor.shape.empty() || tensor.shape.front() != static_cast<int64_t>(batch_size);
+          }))
       {
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                          "FoundationTensorBatch shape or explicit context contract is incomplete.");

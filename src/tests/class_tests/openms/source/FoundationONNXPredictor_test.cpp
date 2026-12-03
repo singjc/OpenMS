@@ -57,6 +57,10 @@ START_SECTION(explicit FoundationTensorBatch adapter)
 
   batch.context_tensors.pop_back();
   TEST_EXCEPTION(Exception::IllegalArgument, batch.toFoundationInput())
+
+  batch.context_tensors.push_back(input.tensors.back());
+  batch.context_tensors.front().shape.front() = 1;
+  TEST_EXCEPTION(Exception::IllegalArgument, batch.toFoundationInput())
 END_SECTION
 
 END_TEST
