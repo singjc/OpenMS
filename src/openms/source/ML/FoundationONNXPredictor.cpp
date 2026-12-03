@@ -82,11 +82,17 @@ namespace OpenMS
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                          "Foundation input tensor count must match the named input count.");
       }
-      const Size batch_size = input.tensors.front().shape.front();
+      const FoundationTensor& first_tensor = input.tensors.front();
+      if (first_tensor.shape.empty())
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                         "Foundation input tensors must have at least one dimension.");
+      }
+      const Size batch_size = static_cast<Size>(first_tensor.shape.front());
       for (const FoundationTensor& tensor : input.tensors)
       {
         tensor_element_count(tensor);
-        if (tensor.shape.front() != static_cast<int64_t>(batch_size))
+        if (tensor.shape.empty() || tensor.shape.front() != static_cast<int64_t>(batch_size))
         {
           throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                            "Foundation input tensors must share the same batch dimension.");
