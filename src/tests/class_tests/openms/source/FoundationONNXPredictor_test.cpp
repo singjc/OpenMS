@@ -4,6 +4,7 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/ML/FoundationONNXPredictor.h>
+#include <OpenMS/ML/FoundationIdAnnotation.h>
 #include <OpenMS/ML/FoundationV3Layout.h>
 
 #include <type_traits>
@@ -205,6 +206,57 @@ START_SECTION(foundationContextTensors and denormalizeFoundationPrediction)
   OpenMS::ML::FoundationPrediction p; p.retention_times = {-1.0F}; p.collision_cross_sections = {1.0F};
   OpenMS::ML::denormalizeFoundationPrediction(p, {50.0, 20.0, 400.0, 100.0});
   TEST_REAL_SIMILAR(p.retention_times[0], 30.0) TEST_REAL_SIMILAR(p.collision_cross_sections[0], 500.0)
+END_SECTION
+
+START_SECTION(loadFoundationModelSidecar fails closed)
+  const auto dir = std::filesystem::temp_directory_path();
+  { std::ofstream(dir / "fa_ok.yaml") << "model:\n  peptide:\n    ms2_fragment_channels: 8\n  rt_objective: Harmonized\ntarget_normalization:\n  rt:\n    mean: 50.0\n    standard_deviation: 20.0\n  ccs:\n    mean: 400.0 # comment\n    standard_deviation: 100.0\ninstrument_names:\n- unknown\n"; }
+  const auto s = OpenMS::ML::loadFoundationModelSidecar((dir / "fa_ok.yaml").string());
+  TEST_REAL_SIMILAR(s.normalization.rt_mean, 50.0) TEST_REAL_SIMILAR(s.normalization.ccs_standard_deviation, 100.0)
+  TEST_EQUAL(s.ms2_fragment_channels, 8)
+  { std::ofstream(dir / "fa_ok.json") << R"({"model":{"peptide":{"ms2_fragment_channels":8}},"target_normalization":{"rt":{"mean":1,"standard_deviation":2},"ccs":{"mean":3,"standard_deviation":4}}})"; }
+  TEST_REAL_SIMILAR(OpenMS::ML::loadFoundationModelSidecar((dir / "fa_ok.json").string()).normalization.ccs_mean, 3.0)
+  { std::ofstream(dir / "fa_bad.yaml") << "target_normalization:\n  rt:\n    mean: 50.0\n"; }
+  TEST_EXCEPTION(OpenMS::Exception::ParseError, OpenMS::ML::loadFoundationModelSidecar((dir / "fa_bad.yaml").string()))
+  TEST_EXCEPTION(OpenMS::Exception::FileNotFound, OpenMS::ML::loadFoundationModelSidecar((dir / "fa_missing.yaml").string()))
+END_SECTION
+
+START_SECTION(annotateFoundationPredictions)
+  struct Mock : OpenMS::ML::FoundationPredictor
+  {
+    OpenMS::ML::FoundationModelMetadata m;
+    const OpenMS::ML::FoundationModelMetadata& getModelMetadata() const override { return m; }
+    OpenMS::ML::FoundationPrediction predict(const OpenMS::ML::FoundationInput& in) const override
+    {
+      const auto n = static_cast<OpenMS::Size>(in.tensors[0].shape[0]);
+      OpenMS::ML::FoundationPrediction p;
+      // charge tensor (index 6 = Charge in context order) echoed back as RT to check context wiring
+      const auto& charge = std::get<std::vector<float>>(in.tensors[5 + static_cast<OpenMS::Size>(OpenMS::ML::FoundationV3::ContextField::Charge)].values);
+      p.retention_times = charge;
+      p.collision_cross_sections.assign(n, 1.0F);
+      p.ms2_intensities.assign(n, std::vector<float>(63 * 2, 0.5F));
+      return p;
+    }
+  } mock;
+  OpenMS::ML::FoundationModelSidecar sidecar; sidecar.ms2_fragment_channels = 2;
+  sidecar.normalization = {10.0, 1.0, 400.0, 100.0};
+  OpenMS::PeptideIdentificationList ids(1);
+  ids[0].setMZ(500.0);
+  std::vector<OpenMS::PeptideHit> hits(3);
+  hits[0].setSequence(OpenMS::AASequence::fromString("PEPTIDEK")); hits[0].setCharge(3);
+  hits[1].setSequence(OpenMS::AASequence::fromString("PEPTIDEX")); hits[1].setCharge(2);
+  hits[2].setSequence(OpenMS::AASequence::fromString("AC")); hits[2].setCharge(2);
+  ids[0].setHits(hits);
+  OpenMS::ML::FoundationAnnotationOptions options; options.batch_size = 1;
+  const auto stats = OpenMS::ML::annotateFoundationPredictions(mock, sidecar, ids, options);
+  TEST_EQUAL(stats.annotated, 2) TEST_EQUAL(stats.skipped_unsupported, 1)
+  const auto& h = ids[0].getHits();
+  TEST_REAL_SIMILAR(double(h[0].getMetaValue("foundation_rt")), 13.0)
+  TEST_REAL_SIMILAR(double(h[0].getMetaValue("foundation_ccs")), 500.0)
+  const std::string ms2 = h[0].getMetaValue("foundation_ms2").toString();
+  TEST_EQUAL(std::count(ms2.begin(), ms2.end(), ','), 7 * 2 - 1)
+  TEST_FALSE(h[1].metaValueExists("foundation_rt"))
+  TEST_TRUE(h[2].metaValueExists("foundation_ms2"))
 END_SECTION
 
 // Opt-in: OPENMS_FOUNDATION_ONNX_MODEL=<foundation_v3_seed20261006.onnx>

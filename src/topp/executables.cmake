@@ -162,6 +162,10 @@ endif(NOT DISABLE_OPENSWATH)
 openms_topp_tool(ParquetConverter                 "File Converter")
 openms_topp_tool(ParquetDiff                      "[for Developers]")
 
+if(WITH_ONNX)
+  openms_topp_tool(FoundationAnnotator              "Identification Processing")
+endif()
+
 if(WITH_WNETALIGN)
   openms_topp_tool(FeatureLinkerWNet                "Feature Linking")
 endif()

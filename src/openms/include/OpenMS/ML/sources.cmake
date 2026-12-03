@@ -14,6 +14,7 @@ set(sources_list_h
 if (WITH_ONNX)
     list(APPEND sources_list_h
         ONNX/ONNXPredictorBase.h
+        FoundationIdAnnotation.h
         FoundationONNXPredictor.h
         PEPTDEEP/PeptDeepCCSInference.h
         PEPTDEEP/PeptDeepInput.h

@@ -9473,3 +9473,14 @@ add_test("TOPP_MassTraceExtractor_3_json" ${TOPP_BIN_PATH}/MassTraceExtractor -t
 #add_test("TOPP_MassTraceExtractor_3_json_out" ${CMAKE_COMMAND} -E compare_files --ignore-eol ${DATA_DIR_TOPP}/MassTraceExtractor_3_expected.ini)
 add_test("TOPP_MassTraceExtractor_3_json_out" ${DIFF} -whitelist "Version of the tool that generated this parameters file." "supported_formats" -in1 ${TESTS_TEMP_DIR}/MassTraceExtractor_3.ini -in2 ${DATA_DIR_TOPP}/MassTraceExtractor_3_expected.ini )
 set_tests_properties("TOPP_MassTraceExtractor_3_json_out" PROPERTIES DEPENDS "TOPP_MassTraceExtractor_3_json")
+
+# FoundationAnnotator: opt-in, needs a real Foundation v3 model and its checkpoint sidecar at configure time
+# (OPENMS_FOUNDATION_ONNX_MODEL, OPENMS_FOUNDATION_MODEL_METADATA). PEPTIDEX has unsupported chemistry.
+if(WITH_ONNX AND DEFINED ENV{OPENMS_FOUNDATION_ONNX_MODEL} AND DEFINED ENV{OPENMS_FOUNDATION_MODEL_METADATA})
+  add_test("TOPP_FoundationAnnotator_1" ${TOPP_BIN_PATH}/FoundationAnnotator -test
+    -in ${DATA_DIR_TOPP}/FoundationAnnotator_input.idXML
+    -model $ENV{OPENMS_FOUNDATION_ONNX_MODEL} -model_metadata $ENV{OPENMS_FOUNDATION_MODEL_METADATA} -nce 30
+    -out ${TESTS_TEMP_DIR}/FoundationAnnotator_1.tmp.idXML)
+  set_tests_properties("TOPP_FoundationAnnotator_1" PROPERTIES PASS_REGULAR_EXPRESSION
+    "Annotated 2 peptide hits; skipped 1 with unsupported chemistry")
+endif()
