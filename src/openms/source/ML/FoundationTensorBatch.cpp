@@ -199,7 +199,8 @@ namespace OpenMS
       for (const FoundationContext& c : contexts)
       {
         instrument_ids.push_back(c.instrument_id.value_or(0U));
-        f[at(F::InstrumentPresent)].push_back(c.instrument_id ? 1.0F : 0.0F);
+        // Id 0 is the learned "unknown" instrument; Redeem training marks it absent.
+        f[at(F::InstrumentPresent)].push_back(c.instrument_id.value_or(0U) > 0U ? 1.0F : 0.0F);
         f[at(F::Charge)].push_back(static_cast<float>(c.charge.value_or(0.0)));
         f[at(F::ChargePresent)].push_back(c.charge ? 1.0F : 0.0F);
         f[at(F::PrecursorMz)].push_back(static_cast<float>(c.precursor_mz.value_or(0.0)));

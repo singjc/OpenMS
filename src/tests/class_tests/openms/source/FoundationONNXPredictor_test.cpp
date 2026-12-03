@@ -9,6 +9,7 @@
 
 #include <type_traits>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -202,6 +203,9 @@ START_SECTION(foundationContextTensors and denormalizeFoundationPrediction)
   const auto names = OpenMS::ML::FoundationV3::inputNames();
   TEST_EQUAL(names.size(), 13) TEST_EQUAL(names[5], "instrument_ids") TEST_EQUAL(names[12], "instrument_present")
   TEST_EXCEPTION(OpenMS::Exception::IllegalArgument, OpenMS::ML::foundationContextTensors({}))
+  OpenMS::ML::FoundationContext unknown_instrument; unknown_instrument.instrument_id = 0U;
+  const auto t0 = OpenMS::ML::foundationContextTensors({unknown_instrument});
+  TEST_REAL_SIMILAR(std::get<std::vector<float>>(t0[static_cast<OpenMS::Size>(ContextField::InstrumentPresent)].values)[0], 0.0)
 
   OpenMS::ML::FoundationPrediction p; p.retention_times = {-1.0F}; p.collision_cross_sections = {1.0F};
   OpenMS::ML::denormalizeFoundationPrediction(p, {50.0, 20.0, 400.0, 100.0});
@@ -300,6 +304,89 @@ START_SECTION(end-to-end AASequence -> ONNX -> decoded predictions match Redeem 
     TEST_REAL_SIMILAR(prediction.collision_cross_sections[0], read("native_ccs")[0])
     TEST_EQUAL(prediction.ms2_intensities.size(), 1)
     TEST_TRUE(close(prediction.ms2_intensities[0], read("native_ms2"), 1e-4))
+  }
+END_SECTION
+
+// Opt-in: OPENMS_FOUNDATION_ONNX_MODEL as above and OPENMS_FOUNDATION_EXPECTED_DIR=<redeem-artifacts/expected>
+// (expected.tsv plus per-case raw input tensors and 63x8 ms2 written by Redeem for foundation_v3_cases.tsv).
+START_SECTION(end-to-end all Foundation v3 fixture cases match Redeem expected outputs)
+  const char* model = std::getenv("OPENMS_FOUNDATION_ONNX_MODEL");
+  const char* expected_dir = std::getenv("OPENMS_FOUNDATION_EXPECTED_DIR");
+  if (model == nullptr || expected_dir == nullptr)
+  {
+    STATUS("skipped: set OPENMS_FOUNDATION_ONNX_MODEL and OPENMS_FOUNDATION_EXPECTED_DIR")
+  }
+  else
+  {
+    namespace fs = std::filesystem;
+    auto split = [](const std::string& s, char d) { std::vector<std::string> out; std::string item; std::istringstream in(s); while (std::getline(in, item, d)) out.push_back(item); if (!s.empty() && s.back() == d) out.emplace_back(); return out; };
+    const auto raw = [](const fs::path& p) {
+      std::ifstream in(p, std::ios::binary);
+      std::vector<char> b(fs::file_size(p));
+      in.read(b.data(), static_cast<std::streamsize>(b.size()));
+      return b;
+    };
+    std::map<std::string, std::pair<double, double>> expected;
+    {
+      std::ifstream in(fs::path(expected_dir) / "expected.tsv");
+      std::string line; std::getline(in, line);
+      while (std::getline(in, line)) { const auto f = split(line, '\t'); if (f.size() > 2) expected[f[0]] = {std::stod(f[1]), std::stod(f[2])}; }
+    }
+    TEST_EQUAL(expected.size(), 4)
+    OpenMS::ML::FoundationONNXPredictor predictor(model, OpenMS::ML::FoundationV3::inputNames(), OpenMS::ML::FoundationV3::outputNames());
+    const OpenMS::ML::FoundationTargetNormalization normalization{51.75197348460411, 22.014160822645533, 458.4474824107793, 105.58183846308388};
+    std::ifstream cases(fs::path(__FILE__).parent_path().parent_path() / "data" / "foundation_v3_cases.tsv");
+    std::string line; bool header = true; OpenMS::Size compared = 0;
+    while (std::getline(cases, line))
+    {
+      if (line.empty() || line.front() == '#') continue;
+      if (header) { header = false; continue; }
+      const auto f = split(line, '\t');
+      std::vector<std::string> suffix(f[1].size());
+      std::string nterm;
+      if (!f[2].empty()) for (const auto& m : split(f[2], ';'))
+      {
+        const auto p = split(m, ':');
+        const std::string tag = p[1] == "UniMod" ? "(UniMod:" + p[2] + ")" : "[+" + p[2] + "]";
+        if (p[0] == "N-term") nterm = "." + tag; else suffix[std::stoul(p[0])] += tag;
+      }
+      std::string seq = nterm;
+      for (OpenMS::Size i = 0; i < f[1].size(); ++i) seq += f[1][i] + suffix[i];
+      OpenMS::ML::FoundationContext context;
+      if (std::stod(f[4]) > 0) context.charge = std::stod(f[3]);
+      if (std::stod(f[6]) > 0) context.precursor_mz = std::stod(f[5]);
+      if (std::stod(f[8]) > 0) context.nce = std::stod(f[7]);
+      context.instrument_id = static_cast<uint32_t>(std::stoul(f[9]));
+      auto batch = OpenMS::ML::foundationTensorBatchFromAASequences({OpenMS::AASequence::fromString(seq)}).batch();
+      batch.context_tensors = OpenMS::ML::foundationContextTensors({context});
+      const auto input = batch.toFoundationInput();
+      const auto names = OpenMS::ML::FoundationV3::inputNames();
+      const fs::path case_dir = fs::path(expected_dir) / f[0];
+      // Inputs must be bit-identical to the tensors Redeem fed to the model.
+      for (OpenMS::Size i = 0; i < names.size(); ++i)
+      {
+        const auto bytes = raw(case_dir / names[i]);
+        const bool same = std::visit([&](const auto& v) {
+          return bytes.size() == v.size() * sizeof(v[0]) && std::memcmp(bytes.data(), v.data(), bytes.size()) == 0;
+        }, input.tensors[i].values);
+        if (!same) std::cerr << "input mismatch " << f[0] << " " << names[i] << "\n";
+        TEST_TRUE(same)
+      }
+      auto prediction = predictor.predict(input);
+      OpenMS::ML::denormalizeFoundationPrediction(prediction, normalization);
+      TOLERANCE_ABSOLUTE(1e-3)
+      TEST_REAL_SIMILAR(prediction.retention_times[0], expected.at(f[0]).first)
+      TEST_REAL_SIMILAR(prediction.collision_cross_sections[0], expected.at(f[0]).second)
+      const auto ms2_bytes = raw(case_dir / "ms2");
+      std::vector<float> ms2(ms2_bytes.size() / sizeof(float));
+      std::memcpy(ms2.data(), ms2_bytes.data(), ms2_bytes.size());
+      TEST_EQUAL(prediction.ms2_intensities[0].size(), ms2.size())
+      double worst = 0.0;
+      for (OpenMS::Size i = 0; i < std::min(ms2.size(), prediction.ms2_intensities[0].size()); ++i) worst = std::max(worst, double(std::abs(ms2[i] - prediction.ms2_intensities[0][i])));
+      TEST_TRUE(worst <= 1e-4)
+      ++compared;
+    }
+    TEST_EQUAL(compared, 4)
   }
 END_SECTION
 

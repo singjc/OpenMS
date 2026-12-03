@@ -1,7 +1,7 @@
 # Foundation v3 cross-language parity cases
-# Source: Redeem commit e7079f7d873d07569071efb2d708f7d94acd5267
+# Source: Redeem commit a3deab3e52b842d0a0907030ec2f8b5306f44c40
 case_id	sequence	modifications	charge	charge_present	precursor_mz	precursor_mz_present	nce	nce_present	instrument_id	instrument_present
-unmodified_peptide	PEPTIDE		2.0	1.0	799.400024	1.0	30.0	1.0	0	1.0
+unmodified_peptide	PEPTIDE		2.0	1.0	799.400024	1.0	30.0	1.0	0	0.0
 canonical_residue_mods	ACM	1:UniMod:4:57.021465;2:UniMod:35:15.994915	3.0	1.0	512.200012	1.0	27.5	1.0	2	1.0
 terminal_acetylation	PEPTIDE	N-term:UniMod:1:42.010565	2.0	1.0	820.500000	1.0	30.0	1.0	1	1.0
 open_mass_and_unknown_context	PEPTIDE	3:mass:12.345600	0.0	0.0	0.0	0.0	0.0	0.0	0	0.0

@@ -138,6 +138,7 @@ namespace OpenMS
       std::optional<double> charge;
       std::optional<double> precursor_mz;
       std::optional<double> nce;
+      /// Instrument vocabulary id; 0 is the learned "unknown" category and is encoded as absent.
       std::optional<uint32_t> instrument_id;
     };
 

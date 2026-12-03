@@ -60,7 +60,7 @@ protected:
     registerInputFile_("model", "<file>", "", "Foundation v3 ONNX model");
     registerInputFile_("model_metadata", "<file>", "", "Checkpoint sidecar (metadata.yaml or JSON) with target_normalization and MS2 layout");
     registerDoubleOption_("nce", "<value>", -1.0, "Normalized collision energy; negative = absent", false);
-    registerIntOption_("instrument_id", "<id>", -1, "Foundation instrument vocabulary id (see metadata instrument_names); negative = absent", false);
+    registerIntOption_("instrument_id", "<id>", -1, "Foundation instrument vocabulary id (index into the sidecar instrument_names); 0 is the learned unknown instrument, negative = absent (same as 0)", false);
     registerIntOption_("batch_size", "<n>", 64, "Peptides per ONNX call", false, true);
     setMinInt_("batch_size", 1);
     registerFlag_("no_ms2", "Do not store the foundation_ms2 meta value");
