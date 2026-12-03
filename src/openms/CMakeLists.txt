@@ -566,6 +566,7 @@ openms_doc_path("${PROJECT_SOURCE_DIR}/include")
 if(WITH_ONNX)
   target_sources(OpenMS PRIVATE
     source/ML/FoundationONNXPredictor.cpp
+    source/ML/FoundationTensorBatch.cpp
     source/ML/ONNX/ONNXEnvironment.cpp
     source/ML/ONNX/ONNXPredictorBase.cpp
     source/ML/PEPTDEEP/PeptDeepCCSInference.cpp

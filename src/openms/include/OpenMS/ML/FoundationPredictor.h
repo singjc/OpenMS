@@ -9,6 +9,7 @@
 #pragma once
 
 #include <OpenMS/config.h>
+#include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 
 #include <cstddef>
@@ -57,6 +58,38 @@ namespace OpenMS
       std::vector<float> collision_energies;
       std::vector<std::string> instruments;
       std::vector<FoundationTensor> tensors;
+    };
+
+    /**
+      @brief Canonical typed tensor payload at the Foundation graph boundary.
+
+      The first five tensors are the serialized graph tensors from the Redeem
+      `FoundationTensorBatch` boundary. The eight context tensors are supplied
+      by the caller in the exact order required by the Foundation export
+      manifest. Context values are opaque here on purpose: charge, instrument,
+      RT, CCS, and MS2 values must never be inferred by this adapter.
+    */
+    struct OPENMS_DLLAPI FoundationTensorBatch
+    {
+      Size batch_size = 0;
+      Size max_sequence_len = 0;
+      Size max_atoms_per_residue = 0;
+      Size atom_feature_dim = 0;
+      std::vector<float> atom_features;
+      std::vector<float> adjacency;
+      std::vector<float> atom_mask;
+      std::vector<int64_t> residue_ids;
+      std::vector<float> residue_mask;
+      std::vector<FoundationTensor> context_tensors;
+
+      /**
+        @brief Flatten graph and explicit context tensors into ONNX input order.
+
+        @return The thirteen tensors in graph-then-context order.
+        @throws Exception::IllegalArgument if the boundary is incomplete or
+        tensors do not share a batch dimension.
+      */
+      FoundationInput toFoundationInput() const;
     };
 
     struct OPENMS_DLLAPI FoundationPrediction

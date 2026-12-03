@@ -31,4 +31,32 @@ START_SECTION(typed Foundation tensor contract)
   TEST_EQUAL(collision_energy.dtype, OpenMS::ML::FoundationTensorDType::FLOAT32)
 END_SECTION
 
+START_SECTION(explicit FoundationTensorBatch adapter)
+  OpenMS::ML::FoundationTensorBatch batch;
+  batch.batch_size = 2;
+  batch.max_sequence_len = 1;
+  batch.max_atoms_per_residue = 1;
+  batch.atom_feature_dim = 1;
+  batch.atom_features = {1.0F, 2.0F};
+  batch.adjacency = {0.0F, 0.0F};
+  batch.atom_mask = {1.0F, 1.0F};
+  batch.residue_ids = {1, 2};
+  batch.residue_mask = {1.0F, 1.0F};
+  for (int i = 0; i < 8; ++i)
+  {
+    OpenMS::ML::FoundationTensor tensor;
+    tensor.shape = {2, 1};
+    tensor.values = std::vector<float>{static_cast<float>(10 + i), static_cast<float>(11 + i)};
+    batch.context_tensors.push_back(tensor);
+  }
+  const OpenMS::ML::FoundationInput input = batch.toFoundationInput();
+  TEST_EQUAL(input.tensors.size(), 13)
+  TEST_EQUAL(input.tensors[0].shape, std::vector<int64_t>({2, 1, 1, 1}))
+  TEST_EQUAL(std::get<std::vector<int64_t>>(input.tensors[3].values)[0], 1)
+  TEST_EQUAL(std::get<std::vector<float>>(input.tensors[12].values)[0], 17.0F)
+
+  batch.context_tensors.pop_back();
+  TEST_EXCEPTION(Exception::IllegalArgument, batch.toFoundationInput())
+END_SECTION
+
 END_TEST
