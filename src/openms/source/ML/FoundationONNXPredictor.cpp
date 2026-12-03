@@ -140,8 +140,8 @@ namespace OpenMS
       std::transform(output_names_.begin(), output_names_.end(), output_names.begin(),
                      [](const std::string& name) { return name.c_str(); });
       Ort::RunOptions run_options;
-      std::vector<Ort::Value> outputs = model_.session().Run(run_options, input_names.data(), inputs.data(), inputs.size(),
-                                                              output_names.data(), output_names.size());
+      std::vector<Ort::Value> outputs = const_cast<ONNXPredictorBase&>(model_).session().Run(
+          run_options, input_names.data(), inputs.data(), inputs.size(), output_names.data(), output_names.size());
 
       FoundationPrediction prediction;
       const auto read_vector = [](const Ort::Value& value) {
@@ -157,7 +157,8 @@ namespace OpenMS
       if (ms2_shape.size() != 2 || ms2_shape[0] != static_cast<int64_t>(batch_size))
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                      "Foundation MS2 output must have shape [peptide_count, fragment_count].");
+                                      "Foundation MS2 output must have shape [peptide_count, fragment_count].",
+                                      std::to_string(ms2_shape.size()));
       }
       const size_t fragment_count = static_cast<size_t>(ms2_shape[1]);
       prediction.ms2_intensities.resize(batch_size);
@@ -169,7 +170,8 @@ namespace OpenMS
       if (prediction.retention_times.size() != batch_size || prediction.collision_cross_sections.size() != batch_size)
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                      "Foundation RT and CCS outputs must have one value per peptide.");
+                                      "Foundation RT and CCS outputs must have one value per peptide.",
+                                      std::to_string(batch_size));
       }
       return prediction;
     }
