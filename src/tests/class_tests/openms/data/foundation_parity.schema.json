@@ -6,7 +6,12 @@
   "properties": {
     "format": {"const": "foundation-parity-v1"},
     "artifact": {"type": "string", "description": "Path to a real Foundation ONNX artifact"},
-    "inputs": {"type": "array", "items": {"$ref": "#/$defs/tensor"}},
+    "inputs": {
+      "type": "array",
+      "minItems": 13,
+      "maxItems": 13,
+      "items": {"$ref": "#/$defs/tensor"}
+    },
     "expected": {"$ref": "#/$defs/outputs"},
     "tolerances": {"$ref": "#/$defs/tolerances"}
   },
