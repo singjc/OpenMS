@@ -79,7 +79,7 @@ set(datastructures_executables_list
 )
 
 if(WITH_ONNX)
-  list(APPEND datastructures_executables_list PeptDeepInference_test)
+  list(APPEND datastructures_executables_list PeptDeepInference_test FoundationONNXPredictor_test)
 endif()
 
 set(metadata_executables_list

@@ -8,11 +8,13 @@ set(sources_list_h
     # support, so an ini file stays portable between the two builds.
     FoundationPredictor.h
     PEPTDEEP/PeptDeepUtils.h
+    FoundationPredictor.h
 )
 
 if (WITH_ONNX)
     list(APPEND sources_list_h
         ONNX/ONNXPredictorBase.h
+        FoundationONNXPredictor.h
         PEPTDEEP/PeptDeepCCSInference.h
         PEPTDEEP/PeptDeepInput.h
         PEPTDEEP/PeptDeepMS2Inference.h
