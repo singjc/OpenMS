@@ -4,8 +4,11 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/ML/FoundationONNXPredictor.h>
+#include <OpenMS/ML/FoundationV3Layout.h>
 
 #include <type_traits>
+#include <filesystem>
+#include <fstream>
 
 START_TEST(FoundationONNXPredictor, "$Id$")
 
@@ -71,15 +74,43 @@ START_SECTION(explicit FoundationTensorBatch adapter)
   TEST_EXCEPTION(OpenMS::Exception::IllegalArgument, batch.toFoundationInput())
 END_SECTION
 
-START_SECTION(AASequence bridge fails closed without canonical contracts)
+START_SECTION(AASequence bridge emits canonical chemistry tensors)
   const std::vector<OpenMS::AASequence> peptides = {OpenMS::AASequence::fromString("PEPTIDE")};
   const auto result = OpenMS::ML::foundationTensorBatchFromAASequences(peptides);
-  TEST_FALSE(result.hasValue())
-  TEST_EQUAL(result.error(), OpenMS::ML::FoundationTensorBridgeError::CanonicalChemistryMappingUnavailable)
+  TEST_TRUE(result.hasValue())
+  const auto& batch = result.batch();
+  TEST_EQUAL(batch.batch_size, 1)
+  TEST_EQUAL(batch.max_sequence_len, OpenMS::ML::FoundationV3::MAX_SEQUENCE_LENGTH)
+  TEST_EQUAL(batch.max_atoms_per_residue, OpenMS::ML::FoundationV3::MAX_ATOMS_PER_RESIDUE)
+  TEST_EQUAL(batch.atom_feature_dim, OpenMS::ML::FoundationV3::ATOM_FEATURE_DIMENSION)
+  TEST_EQUAL(batch.residue_ids[0], 13)
+  TEST_EQUAL(batch.residue_ids[1], 4)
+  TEST_EQUAL(batch.residue_mask[6], 1.0F)
+  TEST_EQUAL(batch.residue_mask[7], 0.0F)
 
   const auto empty_result = OpenMS::ML::foundationTensorBatchFromAASequences({});
   TEST_FALSE(empty_result.hasValue())
   TEST_EQUAL(empty_result.error(), OpenMS::ML::FoundationTensorBridgeError::ExplicitContextTensorsRequired)
+END_SECTION
+
+START_SECTION(Foundation v3 parity cases preserve explicit context)
+  std::ifstream cases(std::filesystem::path(__FILE__).parent_path().parent_path() / "data" / "foundation_v3_cases.tsv");
+  TEST_TRUE(cases.good())
+  std::string line;
+  OpenMS::Size case_count = 0;
+  bool saw_unknown_context = false;
+  while (std::getline(cases, line))
+  {
+    if (line.empty() || line.front() == '#') continue;
+    if (case_count++ == 0) continue;
+    if (line.rfind("open_mass_and_unknown_context\t", 0) == 0)
+    {
+      saw_unknown_context = true;
+      TEST_TRUE(line.find("\t0.0\t0.0\t0.0\t0.0\t0.0\t0.0\t0\t0.0") != std::string::npos)
+    }
+  }
+  TEST_EQUAL(case_count, 5)
+  TEST_TRUE(saw_unknown_context)
 END_SECTION
 
 END_TEST
