@@ -71,4 +71,15 @@ START_SECTION(explicit FoundationTensorBatch adapter)
   TEST_EXCEPTION(OpenMS::Exception::IllegalArgument, batch.toFoundationInput())
 END_SECTION
 
+START_SECTION(AASequence bridge fails closed without canonical contracts)
+  const std::vector<OpenMS::AASequence> peptides = {OpenMS::AASequence::fromString("PEPTIDE")};
+  const auto result = OpenMS::ML::foundationTensorBatchFromAASequences(peptides);
+  TEST_FALSE(result.hasValue())
+  TEST_EQUAL(result.error(), OpenMS::ML::FoundationTensorBridgeError::CanonicalChemistryMappingUnavailable)
+
+  const auto empty_result = OpenMS::ML::foundationTensorBatchFromAASequences({});
+  TEST_FALSE(empty_result.hasValue())
+  TEST_EQUAL(empty_result.error(), OpenMS::ML::FoundationTensorBridgeError::ExplicitContextTensorsRequired)
+END_SECTION
+
 END_TEST

@@ -93,6 +93,32 @@ namespace OpenMS
       FoundationInput toFoundationInput() const;
     };
 
+    enum class FoundationTensorBridgeError
+    {
+      CanonicalChemistryMappingUnavailable,
+      ExplicitContextTensorsRequired
+    };
+
+    /**
+      @brief Fail-closed result for high-level AASequence tensor construction.
+
+      OpenMS does not currently own a proven mapping from AASequence residue and
+      modification chemistry to the canonical Foundation graph vocabulary. It
+      also cannot infer the eight exported context tensors. This result type
+      makes that missing contract explicit instead of manufacturing tensors.
+    */
+    struct OPENMS_DLLAPI FoundationTensorBridgeResult
+    {
+      std::variant<FoundationTensorBatch, FoundationTensorBridgeError> value;
+
+      bool hasValue() const;
+      const FoundationTensorBatch& batch() const;
+      FoundationTensorBridgeError error() const;
+    };
+
+    OPENMS_DLLAPI FoundationTensorBridgeResult foundationTensorBatchFromAASequences(
+        const std::vector<OpenMS::AASequence>& peptides);
+
     struct OPENMS_DLLAPI FoundationPrediction
     {
       std::vector<float> retention_times;

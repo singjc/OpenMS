@@ -51,5 +51,40 @@ namespace OpenMS
       input.tensors.insert(input.tensors.end(), context_tensors.begin(), context_tensors.end());
       return input;
     }
+
+    bool FoundationTensorBridgeResult::hasValue() const
+    {
+      return std::holds_alternative<FoundationTensorBatch>(value);
+    }
+
+    const FoundationTensorBatch& FoundationTensorBridgeResult::batch() const
+    {
+      if (!hasValue())
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                         "Foundation AASequence bridge did not produce tensors.");
+      }
+      return std::get<FoundationTensorBatch>(value);
+    }
+
+    FoundationTensorBridgeError FoundationTensorBridgeResult::error() const
+    {
+      if (hasValue())
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                         "Foundation AASequence bridge has no error.");
+      }
+      return std::get<FoundationTensorBridgeError>(value);
+    }
+
+    FoundationTensorBridgeResult foundationTensorBatchFromAASequences(
+        const std::vector<OpenMS::AASequence>& peptides)
+    {
+      if (peptides.empty())
+      {
+        return FoundationTensorBridgeResult{{FoundationTensorBridgeError::ExplicitContextTensorsRequired}};
+      }
+      return FoundationTensorBridgeResult{{FoundationTensorBridgeError::CanonicalChemistryMappingUnavailable}};
+    }
   } // namespace ML
 } // namespace OpenMS
