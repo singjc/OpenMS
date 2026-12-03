@@ -74,7 +74,9 @@ namespace OpenMS
         const bool type_matches = (tensor.dtype == FoundationTensorDType::FLOAT32 &&
                                    std::holds_alternative<std::vector<float>>(tensor.values)) ||
                                   (tensor.dtype == FoundationTensorDType::INT64 &&
-                                   std::holds_alternative<std::vector<int64_t>>(tensor.values));
+                                   std::holds_alternative<std::vector<int64_t>>(tensor.values)) ||
+                                  (tensor.dtype == FoundationTensorDType::UINT32 &&
+                                   std::holds_alternative<std::vector<uint32_t>>(tensor.values));
         if (tensor.shape.empty() || elements != value_count || !type_matches)
         {
           throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -115,6 +117,8 @@ namespace OpenMS
       float_values.reserve(input.tensors.size());
       std::vector<std::vector<int64_t>> integer_values;
       integer_values.reserve(input.tensors.size());
+      std::vector<std::vector<uint32_t>> unsigned_values;
+      unsigned_values.reserve(input.tensors.size());
       for (const FoundationTensor& tensor : input.tensors)
       {
         if (tensor.dtype == FoundationTensorDType::FLOAT32)
@@ -124,12 +128,19 @@ namespace OpenMS
                                                            float_values.back().size(), tensor.shape.data(),
                                                            tensor.shape.size()));
         }
-        else
+        else if (tensor.dtype == FoundationTensorDType::INT64)
         {
           integer_values.push_back(std::get<std::vector<int64_t>>(tensor.values));
           inputs.push_back(Ort::Value::CreateTensor<int64_t>(model_.memoryInfo(), integer_values.back().data(),
                                                               integer_values.back().size(), tensor.shape.data(),
                                                               tensor.shape.size()));
+        }
+        else
+        {
+          unsigned_values.push_back(std::get<std::vector<uint32_t>>(tensor.values));
+          inputs.push_back(Ort::Value::CreateTensor<uint32_t>(model_.memoryInfo(), unsigned_values.back().data(),
+                                                               unsigned_values.back().size(), tensor.shape.data(),
+                                                               tensor.shape.size()));
         }
       }
 
@@ -154,13 +165,16 @@ namespace OpenMS
       prediction.collision_cross_sections = read_vector(outputs[output_mapping_.collision_cross_section]);
       const std::vector<float> ms2 = read_vector(outputs[output_mapping_.ms2]);
       const auto ms2_shape = outputs[output_mapping_.ms2].GetTensorTypeAndShapeInfo().GetShape();
-      if (ms2_shape.size() != 2 || ms2_shape[0] != static_cast<int64_t>(batch_size))
+      if (ms2_shape.size() < 2 || ms2_shape[0] != static_cast<int64_t>(batch_size))
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                      "Foundation MS2 output must have shape [peptide_count, fragment_count].",
+                                      "Foundation MS2 output must have shape [peptide_count, ...].",
                                       std::to_string(ms2_shape.size()));
       }
-      const size_t fragment_count = static_cast<size_t>(ms2_shape[1]);
+      const size_t fragment_count = std::accumulate(ms2_shape.begin() + 1, ms2_shape.end(), size_t{1},
+                                                    [](size_t value, int64_t dimension) {
+                                                      return dimension > 0 ? value * static_cast<size_t>(dimension) : 0;
+                                                    });
       prediction.ms2_intensities.resize(batch_size);
       for (Size i = 0; i < batch_size; ++i)
       {

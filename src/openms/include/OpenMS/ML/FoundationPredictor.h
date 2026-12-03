@@ -34,7 +34,8 @@ namespace OpenMS
     enum class FoundationTensorDType
     {
       FLOAT32,
-      INT64
+      INT64,
+      UINT32
     };
 
     /** A typed row-major tensor for the exported Foundation model contract. */
@@ -42,7 +43,7 @@ namespace OpenMS
     {
       std::vector<int64_t> shape;
       FoundationTensorDType dtype = FoundationTensorDType::FLOAT32;
-      std::variant<std::vector<float>, std::vector<int64_t>> values = std::vector<float>{};
+      std::variant<std::vector<float>, std::vector<int64_t>, std::vector<uint32_t>> values = std::vector<float>{};
     };
 
     /**
@@ -78,7 +79,7 @@ namespace OpenMS
       std::vector<float> atom_features;
       std::vector<float> adjacency;
       std::vector<float> atom_mask;
-      std::vector<int64_t> residue_ids;
+      std::vector<uint32_t> residue_ids;
       std::vector<float> residue_mask;
       std::vector<FoundationTensor> context_tensors;
 

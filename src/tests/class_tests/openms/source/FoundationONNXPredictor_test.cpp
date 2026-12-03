@@ -26,6 +26,12 @@ START_SECTION(typed Foundation tensor contract)
   residue_ids.values = std::vector<int64_t>{1, 2, 3, 4, 5, 6};
   TEST_EQUAL(std::get<std::vector<int64_t>>(residue_ids.values).size(), 6)
 
+  OpenMS::ML::FoundationTensor unsigned_ids;
+  unsigned_ids.shape = {2, 3};
+  unsigned_ids.dtype = OpenMS::ML::FoundationTensorDType::UINT32;
+  unsigned_ids.values = std::vector<uint32_t>{1, 2, 3, 4, 5, 6};
+  TEST_EQUAL(std::get<std::vector<uint32_t>>(unsigned_ids.values).size(), 6)
+
   OpenMS::ML::FoundationTensor collision_energy;
   collision_energy.shape = {2, 1};
   collision_energy.values = std::vector<float>{25.0F, 30.0F};
@@ -53,7 +59,8 @@ START_SECTION(explicit FoundationTensorBatch adapter)
   const OpenMS::ML::FoundationInput input = batch.toFoundationInput();
   TEST_EQUAL(input.tensors.size(), 13)
   TEST_EQUAL(input.tensors[0].shape, std::vector<int64_t>({2, 1, 1, 1}))
-  TEST_EQUAL(std::get<std::vector<int64_t>>(input.tensors[3].values)[0], 1)
+  TEST_EQUAL(input.tensors[3].dtype, OpenMS::ML::FoundationTensorDType::UINT32)
+  TEST_EQUAL(std::get<std::vector<uint32_t>>(input.tensors[3].values)[0], 1)
   TEST_EQUAL(std::get<std::vector<float>>(input.tensors[12].values)[0], 17.0F)
 
   batch.context_tensors.pop_back();

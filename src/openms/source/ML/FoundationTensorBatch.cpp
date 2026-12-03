@@ -45,7 +45,7 @@ namespace OpenMS
                                 static_cast<int64_t>(max_atoms_per_residue)},
                                FoundationTensorDType::FLOAT32, atom_mask});
       input.tensors.push_back({{static_cast<int64_t>(batch_size), static_cast<int64_t>(max_sequence_len)},
-                               FoundationTensorDType::INT64, residue_ids});
+                               FoundationTensorDType::UINT32, residue_ids});
       input.tensors.push_back({{static_cast<int64_t>(batch_size), static_cast<int64_t>(max_sequence_len)},
                                FoundationTensorDType::FLOAT32, residue_mask});
       input.tensors.insert(input.tensors.end(), context_tensors.begin(), context_tensors.end());
