@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/ML/FoundationONNXPredictor.h>
 
 #include <type_traits>
@@ -56,11 +57,11 @@ START_SECTION(explicit FoundationTensorBatch adapter)
   TEST_EQUAL(std::get<std::vector<float>>(input.tensors[12].values)[0], 17.0F)
 
   batch.context_tensors.pop_back();
-  TEST_EXCEPTION(Exception::IllegalArgument, batch.toFoundationInput())
+  TEST_EXCEPTION(OpenMS::Exception::IllegalArgument, batch.toFoundationInput())
 
   batch.context_tensors.push_back(input.tensors.back());
   batch.context_tensors.front().shape.front() = 1;
-  TEST_EXCEPTION(Exception::IllegalArgument, batch.toFoundationInput())
+  TEST_EXCEPTION(OpenMS::Exception::IllegalArgument, batch.toFoundationInput())
 END_SECTION
 
 END_TEST
