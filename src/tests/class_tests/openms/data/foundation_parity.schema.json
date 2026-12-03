@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Foundation parity fixture",
+  "type": "object",
+  "required": ["format", "artifact", "inputs", "expected", "tolerances"],
+  "properties": {
+    "format": {"const": "foundation-parity-v1"},
+    "artifact": {"type": "string", "description": "Path to a real Foundation ONNX artifact"},
+    "inputs": {"type": "array", "items": {"$ref": "#/$defs/tensor"}},
+    "expected": {"$ref": "#/$defs/outputs"},
+    "tolerances": {"$ref": "#/$defs/tolerances"}
+  },
+  "$defs": {
+    "tensor": {
+      "type": "object",
+      "required": ["name", "shape", "values"],
+      "properties": {
+        "name": {"type": "string"},
+        "shape": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "values": {"type": "array", "items": {"type": "number"}}
+      },
+      "additionalProperties": false
+    },
+    "vector": {
+      "type": "object",
+      "required": ["shape", "values"],
+      "properties": {
+        "shape": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "values": {"type": "array", "items": {"type": "number"}}
+      },
+      "additionalProperties": false
+    },
+    "outputs": {
+      "type": "object",
+      "required": ["rt", "ccs", "ms2"],
+      "properties": {
+        "rt": {"$ref": "#/$defs/vector"},
+        "ccs": {"$ref": "#/$defs/vector"},
+        "ms2": {"$ref": "#/$defs/vector"}
+      },
+      "additionalProperties": false
+    },
+    "tolerances": {
+      "type": "object",
+      "required": ["absolute", "relative"],
+      "properties": {
+        "absolute": {"type": "number", "minimum": 0},
+        "relative": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
