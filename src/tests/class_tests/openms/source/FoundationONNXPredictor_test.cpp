@@ -18,4 +18,17 @@ START_SECTION(compile-gated ONNX implementation)
                                      int>))
 END_SECTION
 
+START_SECTION(typed Foundation tensor contract)
+  OpenMS::ML::FoundationTensor residue_ids;
+  residue_ids.shape = {2, 3};
+  residue_ids.dtype = OpenMS::ML::FoundationTensorDType::INT64;
+  residue_ids.values = std::vector<int64_t>{1, 2, 3, 4, 5, 6};
+  TEST_EQUAL(std::get<std::vector<int64_t>>(residue_ids.values).size(), 6)
+
+  OpenMS::ML::FoundationTensor collision_energy;
+  collision_energy.shape = {2, 1};
+  collision_energy.values = std::vector<float>{25.0F, 30.0F};
+  TEST_EQUAL(collision_energy.dtype, OpenMS::ML::FoundationTensorDType::FLOAT32)
+END_SECTION
+
 END_TEST

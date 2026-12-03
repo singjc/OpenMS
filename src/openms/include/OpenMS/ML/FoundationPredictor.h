@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace OpenMS
@@ -29,11 +30,18 @@ namespace OpenMS
       bool predicts_ms2 = false;
     };
 
-    /** A numeric row-major tensor for the exported Foundation model contract. */
+    enum class FoundationTensorDType
+    {
+      FLOAT32,
+      INT64
+    };
+
+    /** A typed row-major tensor for the exported Foundation model contract. */
     struct OPENMS_DLLAPI FoundationTensor
     {
       std::vector<int64_t> shape;
-      std::vector<float> values;
+      FoundationTensorDType dtype = FoundationTensorDType::FLOAT32;
+      std::variant<std::vector<float>, std::vector<int64_t>> values = std::vector<float>{};
     };
 
     /**

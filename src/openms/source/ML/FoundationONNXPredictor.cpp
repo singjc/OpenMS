@@ -70,7 +70,12 @@ namespace OpenMS
                                                [](Size value, int64_t dimension) {
                                                  return dimension > 0 ? value * static_cast<Size>(dimension) : Size{0};
                                                });
-        if (tensor.shape.empty() || elements != tensor.values.size())
+        const Size value_count = std::visit([](const auto& values) { return values.size(); }, tensor.values);
+        const bool type_matches = (tensor.dtype == FoundationTensorDType::FLOAT32 &&
+                                   std::holds_alternative<std::vector<float>>(tensor.values)) ||
+                                  (tensor.dtype == FoundationTensorDType::INT64 &&
+                                   std::holds_alternative<std::vector<int64_t>>(tensor.values));
+        if (tensor.shape.empty() || elements != value_count || !type_matches)
         {
           throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                            "Foundation tensor shape does not match its values.");
@@ -106,16 +111,26 @@ namespace OpenMS
 
       std::vector<Ort::Value> inputs;
       inputs.reserve(input.tensors.size());
-      std::vector<std::vector<float>> tensor_values;
-      tensor_values.reserve(input.tensors.size());
+      std::vector<std::vector<float>> float_values;
+      float_values.reserve(input.tensors.size());
+      std::vector<std::vector<int64_t>> integer_values;
+      integer_values.reserve(input.tensors.size());
       for (const FoundationTensor& tensor : input.tensors)
       {
-        tensor_values.push_back(tensor.values);
-        inputs.push_back(Ort::Value::CreateTensor<float>(model_.memoryInfo(),
-                                                         tensor_values.back().data(),
-                                                         tensor_values.back().size(),
-                                                         tensor.shape.data(),
-                                                         tensor.shape.size()));
+        if (tensor.dtype == FoundationTensorDType::FLOAT32)
+        {
+          float_values.push_back(std::get<std::vector<float>>(tensor.values));
+          inputs.push_back(Ort::Value::CreateTensor<float>(model_.memoryInfo(), float_values.back().data(),
+                                                           float_values.back().size(), tensor.shape.data(),
+                                                           tensor.shape.size()));
+        }
+        else
+        {
+          integer_values.push_back(std::get<std::vector<int64_t>>(tensor.values));
+          inputs.push_back(Ort::Value::CreateTensor<int64_t>(model_.memoryInfo(), integer_values.back().data(),
+                                                              integer_values.back().size(), tensor.shape.data(),
+                                                              tensor.shape.size()));
+        }
       }
 
       std::vector<const char*> input_names(input_names_.size());
