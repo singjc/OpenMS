@@ -8,7 +8,6 @@ set(sources_list_h
     # support, so an ini file stays portable between the two builds.
     FoundationPredictor.h
     PEPTDEEP/PeptDeepUtils.h
-    FoundationPredictor.h
 )
 
 if (WITH_ONNX)
