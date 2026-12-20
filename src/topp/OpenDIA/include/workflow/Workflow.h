@@ -187,6 +187,10 @@ namespace OpenMS::OpenDIA
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;
+    /// Population of the cross-run pass: "all" searches, extracts and scores every library precursor again; "confident"
+    /// only the transferred pairs, the pairs confident (run q <= 0.01) in the earlier pass and the anchors with their
+    /// decoys; "transferred" only the transferred pairs and the anchors with their decoys.
+    std::string cross_run_population = "all";
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
     /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
@@ -396,7 +400,7 @@ namespace OpenMS::OpenDIA
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
                          const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial",
-                         const std::vector<double>& rt_window = {});
+                         const std::vector<double>& rt_window = {}, const std::vector<char>* population = nullptr);
     /// Claim competition input from @p result's windows (two values per precursor, see run()).
     std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
     /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
