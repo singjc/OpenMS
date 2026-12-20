@@ -14,6 +14,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace OpenMS::OpenDIA
 {
@@ -426,23 +427,28 @@ namespace OpenMS::OpenDIA
       // Within a bin the scan starts at the first entry whose running maximum of rt_end reaches a.rt_start: every entry
       // before it ends before a starts and fails the overlap test. It never starts before rt_start = a.rt_start - widest
       // range, where the scan started before, so the visited entries that pass are the same. The index is kept as
-      // separate arrays so that the scan reads only rt_start, rt_end and the precursor of entries that fail.
-      std::vector<std::int64_t> key_bin;
-      std::vector<std::uint32_t> key_pos, cursor;
-      std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, e_apex, e_rank;
-      std::vector<std::uint64_t> e_family;
-      std::vector<std::uint32_t> e_pos, e_precursor;
-      std::vector<Packed> packed;
-      std::vector<std::int32_t> pid_map(precursors.size(), -1);
-      std::vector<std::uint32_t> local_pid, local_to_global;
-      // Entries of bin b are [bin_offset[b - bin_min], bin_offset[b - bin_min + 1]): a direct table over the group's bin
-      // range, so a lookup costs two loads instead of a binary search over all bins.
-      std::vector<std::uint32_t> bin_offset;
+      // Group-local index buffers are allocated privately inside each worker below.
+      std::vector<std::size_t> group_start;
       for (std::size_t g = 0; g < m;)
       {
+        group_start.push_back(g);
         const auto iso = precursors[windows[order[g]].precursor].isolation;
-        std::size_t h = g;
-        while (h < m && precursors[windows[order[h]].precursor].isolation == iso) ++h;
+        while (g < m && precursors[windows[order[g]].precursor].isolation == iso) ++g;
+      }
+      const auto n_groups = static_cast<std::ptrdiff_t>(group_start.size());
+#pragma omp parallel for num_threads(threads) if(n_groups > 1) schedule(dynamic, 1)
+      for (std::ptrdiff_t group = 0; group < n_groups; ++group)
+      {
+        const std::size_t g = group_start[static_cast<std::size_t>(group)];
+        const std::size_t h = group + 1 < n_groups ? group_start[static_cast<std::size_t>(group) + 1] : m;
+        std::vector<std::int64_t> key_bin;
+        std::vector<std::uint32_t> key_pos, cursor;
+        std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, e_apex, e_rank;
+        std::vector<std::uint64_t> e_family;
+        std::vector<std::uint32_t> e_pos, e_precursor;
+        std::vector<Packed> packed;
+        std::vector<std::uint32_t> local_pid, local_to_global;
+        std::vector<std::uint32_t> bin_offset;
 
         key_bin.clear();
         key_pos.clear();
@@ -513,20 +519,18 @@ namespace OpenMS::OpenDIA
           for (std::uint32_t e = bin_offset[k]; e < bin_offset[k + 1]; ++e) e_reach[e] = reach = std::max(reach, e_rt_end[e]);
         }
         packed.resize(h - g);
-        // Group-local precursor ids of the group's windows (dense, first-seen order), for the per-precursor claimant slots.
         local_pid.resize(h - g);
-        local_to_global.clear();
+        std::unordered_map<std::uint32_t, std::uint32_t> pid_map;
+        pid_map.reserve(h - g);
+
         for (std::size_t q = g; q < h; ++q)
         {
           const std::uint32_t p = windows[order[q]].precursor;
-          if (pid_map[p] < 0)
-          {
-            pid_map[p] = static_cast<std::int32_t>(local_to_global.size());
-            local_to_global.push_back(p);
-          }
-          local_pid[q - g] = static_cast<std::uint32_t>(pid_map[p]);
+          auto [it, inserted] = pid_map.emplace(p, static_cast<std::uint32_t>(local_to_global.size()));
+          if (inserted) local_to_global.push_back(p);
+          local_pid[q - g] = it->second;
         }
-#pragma omp parallel for num_threads(threads) schedule(static)
+#pragma omp parallel for num_threads(threads) if(n_groups == 1) schedule(static)
         for (std::ptrdiff_t q = static_cast<std::ptrdiff_t>(g); q < static_cast<std::ptrdiff_t>(h); ++q)
         {
           const Window& b = windows[order[q]];
@@ -539,7 +543,7 @@ namespace OpenMS::OpenDIA
           pk.rt_apex = b.rt_apex;
         }
         std::size_t pairs_total = 0, links_total = 0, used_total = 0, with_claimant = 0, scanned = 0, accepted = 0;
-#pragma omp parallel num_threads(threads) reduction(+ : pairs_total, links_total, used_total, with_claimant, scanned, accepted)
+#pragma omp parallel num_threads(threads) if(n_groups == 1) reduction(+ : pairs_total, links_total, used_total, with_claimant, scanned, accepted)
         {
           Reduction red_plain, red_filtered;
           red_plain.slot.assign(local_to_global.size(), -1);
@@ -626,14 +630,18 @@ namespace OpenMS::OpenDIA
           used_total += counts.used;
           with_claimant += counts.with_claimant;
         }
+#pragma omp atomic update
         total.pairs += pairs_total;
+#pragma omp atomic update
         total.links += links_total;
+#pragma omp atomic update
         total.used += used_total;
+#pragma omp atomic update
         total.with_claimant += with_claimant;
+#pragma omp atomic update
         scanned_total += scanned;
+#pragma omp atomic update
         accepted_total += accepted;
-        for (const std::uint32_t p : local_to_global) pid_map[p] = -1;
-        g = h;
       }
       if (stats)
       {

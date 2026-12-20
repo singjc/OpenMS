@@ -8,6 +8,7 @@
 
 #include <features/Interference.h>
 
+#include <omp.h>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -427,6 +428,8 @@ namespace
 
 int main()
 {
+  const int old_active_levels = omp_get_max_active_levels();
+  omp_set_max_active_levels(2);
   try
   {
     testExplainedShare();
@@ -437,9 +440,11 @@ int main()
   }
   catch (const std::exception& error)
   {
+    omp_set_max_active_levels(old_active_levels);
     std::cerr << "OpenDIAInterference_test failed: " << error.what() << '\n';
     return 1;
   }
+  omp_set_max_active_levels(old_active_levels);
   std::cout << "OpenDIAInterference_test passed\n";
   return 0;
 }
