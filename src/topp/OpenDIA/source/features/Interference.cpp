@@ -559,7 +559,7 @@ namespace OpenMS::OpenDIA
           std::vector<std::uint32_t> bin_cursor;
           if (use_cursor) bin_cursor.assign(bin_offset.begin(), bin_offset.end() - 1);
           Counts counts, ignored;
-#pragma omp for schedule(dynamic, 512)
+#pragma omp for schedule(static)
           for (std::ptrdiff_t pos = static_cast<std::ptrdiff_t>(g); pos < static_cast<std::ptrdiff_t>(h); ++pos)
           {
             const std::uint32_t ai = order[pos];
