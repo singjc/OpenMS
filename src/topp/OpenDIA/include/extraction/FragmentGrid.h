@@ -175,6 +175,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint32_t> window_offsets_, window_index_;
     /// Hot-loop copies kept contiguous (cache locality; same values): apex RT per window_index_ entry, 1/K0 per precursor.
     std::vector<double> apex_k_, im_;
+    std::vector<std::array<double, FragmentGrid::FRAGMENTS>> extraction_width_;
     std::vector<double> rt_low_, rt_high_;
     /// Precursors with at least one window, by (m/z, index): lane_() finds its members with a range lookup.
     std::vector<std::pair<double, std::uint32_t>> by_mz_;

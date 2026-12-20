@@ -196,7 +196,11 @@ namespace OpenMS::OpenDIA
     apex_k_.resize(window_index_.size());
     for (std::size_t k = 0; k < window_index_.size(); ++k) apex_k_[k] = windows_[window_index_[k]].rt_apex;
     im_.resize(np);
+    extraction_width_.resize(np);
     for (std::size_t p = 0; p < np; ++p) im_[p] = precursors_[p].im;
+    for (std::size_t p = 0; p < np; ++p)
+      for (std::size_t s = 0; s < K; ++s)
+        extraction_width_[p][s] = precursors_[p].extraction_mz[s] * ppm_ * 1e-6;
     // m/z index of the precursors with windows (a non-finite m/z never falls inside a lane).
     for (std::uint32_t p = 0; p < np; ++p)
     {
@@ -383,7 +387,7 @@ namespace OpenMS::OpenDIA
       {
         const double target = precursors_[p].extraction_mz[s];
         if (!(target > 0.0)) continue;
-        const double width = target * ppm_ * 1e-6;
+        const double width = extraction_width_[p][s];
         double total = 0.0;
         for (auto point = mz_index_.lowerBound(target - width); point != spectrum.end() && point->getMZ() <= target + width; ++point)
         {
