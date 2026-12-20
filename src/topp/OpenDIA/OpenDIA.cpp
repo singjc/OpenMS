@@ -386,6 +386,11 @@ protected:
                   "fitted from the runs. A run is searched again only if a map to it could be fitted (enough precursors confident in "
                   "both runs) and it has precursors to transfer (not confident in this run); otherwise it keeps its earlier result. "
                   "A transferred target is accepted at a fixed q <= 0.01 (independent of -report:q) (about 1.3-1.6x run time)", true);
+    registerStringOption_("calibration:cross_run_population", "<mode>", "all", "Advanced: precursors of the cross-run RT pass. 'all': "
+                          "every library precursor is searched, extracted and scored again (only transferred pairs take the result). "
+                          "'confident': the transferred pairs, the pairs confident (run q <= 0.01) in the earlier pass and the anchors. "
+                          "'transferred': the transferred pairs and the anchors", false, true);
+    setValidStrings_("calibration:cross_run_population", {"all", "confident", "transferred"});
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
     registerFlag_("calibration:rt_refine_from_anchors", "Advanced, experimental: fit the RT refinement on the calibration anchors instead of the IDs of a first full pass, and skip that pass (with -extraction:max_peaks 0, the later passes keep 24 candidate peaks)", true);
@@ -650,6 +655,7 @@ protected:
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
     options.rt_refine_from_anchors = getFlag_("calibration:rt_refine_from_anchors");
     options.cross_run_rt = !getFlag_("calibration:no_cross_run_rt");
+    options.cross_run_population = getStringOption_("calibration:cross_run_population");
     options.calibration.panel_targets = 40000;
     if (!getFlag_("extraction:no_spectrum_cache"))
     {

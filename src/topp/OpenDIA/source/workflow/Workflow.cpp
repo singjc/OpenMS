@@ -1545,6 +1545,28 @@ namespace OpenMS::OpenDIA
       return false;
     }
     const std::vector<double> claim_rank = claimRanks_(result, say);
+    std::vector<char> population;
+    if (options_.cross_run_population != "all")
+    {
+      // Transferred pairs, the anchors (scorer seeds) and, for "confident", every pair confident in the earlier pass.
+      population = take;
+      const auto add_pair = [&](std::uint32_t pi)
+      {
+        population[pi] = 1;
+        const auto partner = lib.precursors[pi].decoy_partner;
+        if (partner < population.size()) population[partner] = 1;
+      };
+      for (const auto& [id, rt] : result.anchors)
+      {
+        const auto it = lib.index.find(id);
+        if (it != lib.index.end()) add_pair(it->second);
+      }
+      if (options_.cross_run_population == "confident")
+        for (const auto& w : result.windows)
+          if (w.q_value <= 0.01 && !lib.precursors[w.precursor].decoy) add_pair(w.precursor);
+      say("Cross-run population: " + options_.cross_run_population + " precursors=" +
+          std::to_string(std::count(population.begin(), population.end(), char(1))) + " of " + std::to_string(population.size()));
+    }
     std::vector<RunWindow> old_windows = std::move(result.windows);
     std::vector<float> old_features = std::move(result.features);
     std::vector<std::string> old_names = std::move(result.feature_names);
@@ -1553,7 +1575,8 @@ namespace OpenMS::OpenDIA
     result.feature_names.clear();
     try
     {
-      searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window);
+      searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window,
+                      population.empty() ? nullptr : &population);
     }
     catch (const RunDataError& e)
     {
@@ -1656,7 +1679,8 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::searchAndScore_(const std::string& path, RunResult& result,
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                                     double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                                    const std::vector<double>* claim_rank, std::string_view pass, const std::vector<double>& rt_window)
+                                    const std::vector<double>* claim_rank, std::string_view pass, const std::vector<double>& rt_window,
+                                    const std::vector<char>* population)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
@@ -1672,6 +1696,8 @@ namespace OpenMS::OpenDIA
       std::vector<std::uint32_t> pair_support(lib.pairs, 0);
       const auto collect = [&](std::uint32_t pi, std::span<const SearchCandidate> peaks)
       {
+        // A restricted population (cross-run pass) drops the other precursors before extraction and scoring.
+        if (population != nullptr && !(*population)[pi]) return;
         auto& support = pair_support[lib.precursors[pi].pair];
         for (const auto& c : peaks)
         {
