@@ -154,6 +154,8 @@ namespace OpenMS::OpenDIA
     std::size_t isolationWindowCount() const { return lanes_.size(); }
     /// Largest number of grids held at once.
     std::size_t peakOpenGrids() const { return peak_open_; }
+    /// Called by the serial producer inside replayWithTeam.
+    void setReplayTeam(bool enabled) { replay_team_ = enabled; }
     /// Worker threads for the per-spectrum fragment sums (results do not depend on it). Default 1.
     void setThreads(int threads) { threads_ = threads < 1 ? 1 : threads; }
 
@@ -195,6 +197,7 @@ namespace OpenMS::OpenDIA
     double last_rt_ = -1e300;
     std::size_t open_ = 0, peak_open_ = 0;
     bool finished_ = false;
+    bool replay_team_ = false;
     int threads_ = 1;
     std::vector<std::uint32_t> reached_;                         ///< Precursors reached by the current spectrum.
     /// Spectrum number at which each precursor was last reached, so overlapping windows of one spectrum count it once.

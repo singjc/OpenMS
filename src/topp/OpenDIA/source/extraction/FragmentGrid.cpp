@@ -6,6 +6,7 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include <extraction/ReplayTeam.h>
 #include <extraction/FragmentGrid.h>
 
 #include <OpenMS/METADATA/Precursor.h>
@@ -372,8 +373,7 @@ namespace OpenMS::OpenDIA
     }
     sums_.resize(reached_.size());
     any_.assign(reached_.size(), 0);
-#pragma omp parallel for schedule(dynamic, 64) num_threads(threads_) if (threads_ > 1 && reached_.size() >= 256)
-    for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(reached_.size()); ++r)
+    extractionLoop<64>(static_cast<std::ptrdiff_t>(reached_.size()), threads_, replay_team_, [&](std::ptrdiff_t r)
     {
       const std::uint32_t p = reached_[static_cast<std::size_t>(r)];
       // Fragment sums of this spectrum, once per precursor: |ppm| < tolerance (open interval), and, with mobility
@@ -399,7 +399,7 @@ namespace OpenMS::OpenDIA
         any = any || total != 0.0;
       }
       any_[static_cast<std::size_t>(r)] = any ? 1 : 0;
-    }
+    });
     for (std::size_t r = 0; r < reached_.size(); ++r)
     {
       if (!any_[r]) continue;

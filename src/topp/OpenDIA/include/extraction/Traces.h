@@ -130,6 +130,8 @@ namespace OpenMS::OpenDIA
     void finish();
     /// Streaming mode: largest number of tensors held at one time.
     std::size_t peakHeldTensors() const { return peak_held_; }
+    /// Called by the serial producer inside replayWithTeam.
+    void setReplayTeam(bool enabled) { replay_team_ = enabled; }
     /// Worker threads for the per-spectrum extraction (results do not depend on it). Default 1.
     void setThreads(int threads) { threads_ = threads < 1 ? 1 : threads; }
 
@@ -264,6 +266,7 @@ namespace OpenMS::OpenDIA
     std::size_t close_cursor_ = 0;
     std::size_t held_ = 0;
     std::size_t peak_held_ = 0;
+    bool replay_team_ = false;
     int threads_ = 1;
     std::vector<std::uint32_t> hits_;   ///< Samples isolated by the current MS2 spectrum.
     std::vector<float*> hit_tensor_;    ///< Their tensors.

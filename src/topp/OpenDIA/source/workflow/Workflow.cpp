@@ -11,6 +11,7 @@
 
 #include <extraction/FragmentGrid.h>
 #include <extraction/ParallelSort.h>
+#include <extraction/ReplayTeam.h>
 #include <scoring/GBM.h>
 #include <features/Interference.h>
 #include <calibration/RTRefine.h>
@@ -1918,25 +1919,22 @@ namespace OpenMS::OpenDIA
       // calibrated 1/K0 tolerance of each precursor, as the search is; without one it pools all points.
       if (cal.has_im && cal.im_tolerance > 0.0) grids.enableIonMobility(cal.im_tolerance, options_.im_array_as_vssc);
       grids.setThreads(group_threads);
+      bool in_replay = false;
       TraceCollector::CloseCallback on_close = [&, group_threads](const std::vector<std::uint32_t>& closed, const TraceCollector& tc)
       {
-#pragma omp parallel num_threads(group_threads)
+        extractionLoop<256>(static_cast<std::ptrdiff_t>(closed.size()), group_threads, in_replay, [&](std::ptrdiff_t c)
         {
           std::array<float, TraceCollector::SAMPLE_SIZE> view;
-#pragma omp for schedule(dynamic, 256)
-          for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(closed.size()); ++c)
-          {
-            const std::size_t j = closed[static_cast<std::size_t>(c)];
-            const std::size_t i = members[j];
-            const float* tensor = tc.windowTensor(j, view);
-            const auto b = boundaryFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
-            for (std::size_t k = 0; k < BOUNDARY_FEATURES; ++k) boundary[i * BOUNDARY_FEATURES + k] = static_cast<float>(b[k]);
-            const auto x = evidenceFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
-            for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) evidence_block[i * EVIDENCE_FEATURES + k] = static_cast<float>(x[k]);
-            const auto m = matchedFilterFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
-            for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) mf_block[i * MATCHED_FILTER_FEATURES + k] = static_cast<float>(m[k]);
-          }
-        }
+          const std::size_t j = closed[static_cast<std::size_t>(c)];
+          const std::size_t i = members[j];
+          const float* tensor = tc.windowTensor(j, view);
+          const auto b = boundaryFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
+          for (std::size_t k = 0; k < BOUNDARY_FEATURES; ++k) boundary[i * BOUNDARY_FEATURES + k] = static_cast<float>(b[k]);
+          const auto x = evidenceFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
+          for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) evidence_block[i * EVIDENCE_FEATURES + k] = static_cast<float>(x[k]);
+          const auto m = matchedFilterFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
+          for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) mf_block[i * MATCHED_FILTER_FEATURES + k] = static_cast<float>(m[k]);
+        });
       };
       TraceCollector traces(apex, precursor_of, tp, 0.02, options_.grid_half_width_s, TRACE_IM_HALF_WIDTH, members.size(),
                             group_tensor_bytes, on_close);
@@ -1963,17 +1961,24 @@ namespace OpenMS::OpenDIA
           const double lo = group_mz[gi].first, hi = group_mz[gi].second;
           const auto& isolation = cache_->precursors();
           TimedConsumer timed(both);
-          cache_->replay(timed, {1, 2}, 64, [&](const SpectrumCache::Entry& e)
+          replayWithTeam(group_threads, [&](bool active)
           {
-            if (e.level != 2) return true;
-            for (std::size_t k = e.precursor_begin; k < std::size_t{e.precursor_begin} + e.precursor_count; ++k)
+            in_replay = active;
+            grids.setReplayTeam(active);
+            traces.setReplayTeam(active);
+            cache_->replay(timed, {1, 2}, 64, [&](const SpectrumCache::Entry& e)
             {
-              const auto& v = isolation[k];
-              if (!(v[1] >= 0.0 && v[2] >= 0.0 && v[1] + v[2] > 0.0)) continue;
-              if (v[0] - v[1] <= hi && v[0] + v[2] >= lo) return true;
-            }
-            return false;
+              if (e.level != 2) return true;
+              for (std::size_t k = e.precursor_begin; k < std::size_t{e.precursor_begin} + e.precursor_count; ++k)
+              {
+                const auto& v = isolation[k];
+                if (!(v[1] >= 0.0 && v[2] >= 0.0 && v[1] + v[2] > 0.0)) continue;
+                if (v[0] - v[1] <= hi && v[0] + v[2] >= lo) return true;
+              }
+              return false;
+            });
           });
+          in_replay = false;
           st.consume_s = timed.consume_s;
           st.spectra = timed.spectra;
           st.peaks = timed.peaks;

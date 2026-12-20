@@ -5,6 +5,7 @@
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
+#include <extraction/ReplayTeam.h>
 #include <extraction/Traces.h>
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -380,8 +381,7 @@ namespace OpenMS::OpenDIA
       ms1_evidence.push_back(openEvidence_(by_rt_[k]));
     }
     // Each sample writes only its own evidence, so the samples are independent (thread-count invariant).
-#pragma omp parallel for schedule(dynamic, 256) num_threads(threads_) if (threads_ > 1 && ms1_hits.size() >= 1024)
-    for (std::ptrdiff_t h = 0; h < static_cast<std::ptrdiff_t>(ms1_hits.size()); ++h)
+    extractionLoop<256>(static_cast<std::ptrdiff_t>(ms1_hits.size()), threads_, replay_team_, [&](std::ptrdiff_t h)
     {
       const std::size_t index = ms1_hits[static_cast<std::size_t>(h)];
       const Sample& sample = samples_[index];
@@ -403,7 +403,7 @@ namespace OpenMS::OpenDIA
           evidence.ms1_isotope += static_cast<float>(sum_window(sample.precursor_mz + 1.0033548 / sample.precursor_charge, unused_sum, unused_weight));
         }
       }
-    }
+    });
   }
 
   void TraceCollector::consumeSpectrum(MSSpectrum& spectrum)
@@ -505,8 +505,7 @@ namespace OpenMS::OpenDIA
       if (byion_intensities_.empty()) byion_floor_ = 0.0;
       else { std::nth_element(byion_intensities_.begin(), mid, byion_intensities_.end()); byion_floor_ = *mid; }
     }
-#pragma omp parallel for schedule(dynamic, 64) num_threads(threads_) if (threads_ > 1 && hits_.size() >= 256)
-    for (std::ptrdiff_t h = 0; h < static_cast<std::ptrdiff_t>(hits_.size()); ++h)
+    extractionLoop<64>(static_cast<std::ptrdiff_t>(hits_.size()), threads_, replay_team_, [&](std::ptrdiff_t h)
     {
     try
     {
@@ -590,7 +589,7 @@ namespace OpenMS::OpenDIA
         if (!error) error = std::current_exception();
       }
     }
-    }
+    });
     if (error) std::rethrow_exception(error);
   }
 

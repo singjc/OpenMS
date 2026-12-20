@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <extraction/FragmentGrid.h>
+#include <extraction/ReplayTeam.h>
+#include <stdexcept>
 
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/METADATA/Precursor.h>
@@ -72,6 +74,25 @@ namespace
 
 int main()
 {
+  for (int threads : {1, 4})
+  {
+    std::vector<int> visits(1027);
+    bool caught = false;
+    try
+    {
+      replayWithTeam(threads, [&](bool active)
+      {
+        for (int pass = 0; pass < 3; ++pass)
+        {
+          extractionLoop<64>(visits.size(), threads, active, [&](std::ptrdiff_t i) { ++visits[i]; });
+          for (int count : visits) check(count == pass + 1, "all tasks finish before scratch reuse");
+        }
+        throw std::invalid_argument("replay error");
+      });
+    }
+    catch (const std::invalid_argument&) { caught = true; }
+    check(caught, "producer exceptions propagate after team shutdown");
+  }
   // 1. Feature formulas against the numpy reference.
   for (std::size_t c = 0; c < std::size(cases); ++c)
   {
