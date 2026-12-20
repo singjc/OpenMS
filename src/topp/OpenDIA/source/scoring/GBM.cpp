@@ -362,6 +362,8 @@ namespace OpenMS::OpenDIA
     for (std::uint8_t f : in.fold) n_folds = std::max<std::uint8_t>(n_folds, f + 1);
     std::uint32_t n_precursors = 0;
     for (std::uint32_t p : in.precursor) n_precursors = std::max(n_precursors, p + 1);
+    std::vector<std::vector<std::uint32_t>> fold_rows(n_folds);
+    for (std::uint32_t r = 0; r < n; ++r) fold_rows[in.fold[r]].push_back(r);
 
     std::vector<float> s = score, next(n);
     std::vector<std::uint8_t> label(n, 0);
@@ -442,28 +444,23 @@ namespace OpenMS::OpenDIA
                               { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); }))
           constant += " fold " + std::to_string(f) + " (no split)";
         line += (f ? "/" : "") + std::to_string(model.trees.size());
-        // Also a model with splits can give every held-out row of the fold one score (degenerate features).
+        const auto& rows_in_fold = fold_rows[f];
         if (constant.find(" fold " + std::to_string(f) + " ") == std::string::npos)
         {
           float lo = std::numeric_limits<float>::infinity(), hi = -lo;
-          int rows_in_fold = 0;
-#pragma omp parallel for num_threads(threads) schedule(static) reduction(min:lo) reduction(max:hi) reduction(|:rows_in_fold)
-          for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
+          for (const std::uint32_t r : rows_in_fold)
           {
-            if (in.fold[r] != f) continue;
             const float value = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
             next[r] = value;
             lo = std::min(lo, value);
             hi = std::max(hi, value);
-            rows_in_fold = 1;
           }
-          if (rows_in_fold && !(hi > lo)) constant += " fold " + std::to_string(f) + " (one held-out score)";
+          if (!rows_in_fold.empty() && !(hi > lo)) constant += " fold " + std::to_string(f) + " (one held-out score)";
         }
         else
         {
-#pragma omp parallel for num_threads(threads) schedule(static)
-          for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
-            if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
+          for (const std::uint32_t r : rows_in_fold)
+            next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
         }
       }
       if (!constant.empty())
