@@ -211,6 +211,11 @@ namespace OpenMS::OpenDIA
     });
     slot_.assign(windows_.size(), -1);
     evidence_.assign(windows_.size(), {});
+    // These vectors are cleared and rebuilt for every spectrum. Their capacity is
+    // stable at the number of candidate precursors, so reserve it once here.
+    reached_.reserve(np);
+    sums_.reserve(np);
+    any_.reserve(np);
   }
 
   void FragmentGridCollector::enableIonMobility(double half_width, bool array_as_vssc)

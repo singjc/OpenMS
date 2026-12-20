@@ -141,6 +141,14 @@ namespace OpenMS::OpenDIA
 
   void TraceCollector::setup_(std::size_t, std::size_t max_tensor_bytes)
   {
+    // These scratch vectors are rebuilt for every spectrum. Reserve their worst-case
+    // size once so large extraction runs do not repeatedly allocate and copy them.
+    hits_.reserve(samples_.size());
+    hit_tensor_.reserve(samples_.size());
+    ms1_hits_.reserve(samples_.size());
+    ms1_evidence_.reserve(samples_.size());
+    isolation_.reserve(8);
+    byion_intensities_.reserve(4096);
     // Without any library mobility every point lands in the central mobility bin (compatible_im is never true in
     // consumeSpectrum), so storing only that bin gives the same tensor at 1/8 of the memory.
     im_bins_ = std::any_of(samples_.begin(), samples_.end(), [](const Sample& s) { return s.precursor_im > 0.0; }) ? IM_BINS : 1;
