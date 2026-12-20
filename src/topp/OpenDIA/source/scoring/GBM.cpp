@@ -442,22 +442,28 @@ namespace OpenMS::OpenDIA
                               { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); }))
           constant += " fold " + std::to_string(f) + " (no split)";
         line += (f ? "/" : "") + std::to_string(model.trees.size());
-#pragma omp parallel for num_threads(threads) schedule(static)
-        for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
-          if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
         // Also a model with splits can give every held-out row of the fold one score (degenerate features).
         if (constant.find(" fold " + std::to_string(f) + " ") == std::string::npos)
         {
           float lo = std::numeric_limits<float>::infinity(), hi = -lo;
-          bool rows_in_fold = false;
-          for (std::size_t r = 0; r < n; ++r)
+          int rows_in_fold = 0;
+#pragma omp parallel for num_threads(threads) schedule(static) reduction(min:lo) reduction(max:hi) reduction(|:rows_in_fold)
+          for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
           {
             if (in.fold[r] != f) continue;
-            rows_in_fold = true;
-            lo = std::min(lo, next[r]);
-            hi = std::max(hi, next[r]);
+            const float value = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
+            next[r] = value;
+            lo = std::min(lo, value);
+            hi = std::max(hi, value);
+            rows_in_fold = 1;
           }
           if (rows_in_fold && !(hi > lo)) constant += " fold " + std::to_string(f) + " (one held-out score)";
+        }
+        else
+        {
+#pragma omp parallel for num_threads(threads) schedule(static)
+          for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
+            if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
         }
       }
       if (!constant.empty())
