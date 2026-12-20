@@ -216,6 +216,7 @@ namespace OpenMS::OpenDIA
       bool has_im = false;
       bool saw_missing_im = false;
       std::array<double, FRAGMENTS> fragment_mz{};
+      std::array<double, FRAGMENTS> fragment_tolerance{};
       std::array<double, FRAGMENTS> library_intensity{};
     };
     std::vector<Sample> samples_;

@@ -141,6 +141,12 @@ namespace OpenMS::OpenDIA
 
   void TraceCollector::setup_(std::size_t, std::size_t max_tensor_bytes)
   {
+    for (auto& sample : samples_)
+      for (std::size_t fragment = 0; fragment < FRAGMENTS; ++fragment)
+      {
+        const double mz = sample.fragment_mz[fragment];
+        sample.fragment_tolerance[fragment] = fragment_ppm_ > 0.0 ? mz * fragment_ppm_ * 1e-6 : mz_tolerance_;
+      }
     // These scratch vectors are rebuilt for every spectrum. Reserve their worst-case
     // size once so large extraction runs do not repeatedly allocate and copy them.
     hits_.reserve(samples_.size());
@@ -222,6 +228,12 @@ namespace OpenMS::OpenDIA
     require(std::isfinite(ppm) && ppm >= 0.0, "Fragment ppm tolerance must be finite and non-negative.");
     require(chunks_.empty() && held_ == 0, "setFragmentTolerancePpm() after the first spectrum.");
     fragment_ppm_ = ppm;
+    for (auto& sample : samples_)
+      for (std::size_t fragment = 0; fragment < FRAGMENTS; ++fragment)
+      {
+        const double mz = sample.fragment_mz[fragment];
+        sample.fragment_tolerance[fragment] = fragment_ppm_ > 0.0 ? mz * fragment_ppm_ * 1e-6 : mz_tolerance_;
+      }
   }
 
   void TraceCollector::ionRange_(const std::string& sequence, const std::string& id, std::array<std::uint32_t, 3>& range)
@@ -536,7 +548,7 @@ namespace OpenMS::OpenDIA
         {
           continue;
         }
-        const double tolerance = fragment_ppm_ > 0.0 ? mz * fragment_ppm_ * 1e-6 : mz_tolerance_;
+        const double tolerance = sample.fragment_tolerance[fragment];
         for (auto point = mz_index_.lowerBound(mz - tolerance);
              point != spectrum.end() && point->getMZ() <= mz + tolerance; ++point)
         {
