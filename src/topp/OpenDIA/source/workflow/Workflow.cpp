@@ -36,6 +36,8 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <limits>
@@ -2288,6 +2290,46 @@ namespace OpenMS::OpenDIA
     CrossFitScorer::Options so;
     so.seed = options_.seed;
     so.threads = options_.threads;
+    // Development only: write one reference matrix, compare candidates in bounded chunks.
+    const char* reference = std::getenv("OPENDIA_WRITE_MATRIX");
+    const char* verify = std::getenv("OPENDIA_CHECK_MATRIX");
+    if (reference || verify)
+    {
+      if ((reference && verify) || !(reference ? *reference : *verify))
+        throw std::runtime_error("Specify exactly one nonempty matrix directory");
+      const auto dir = std::filesystem::path(reference ? reference : verify);
+      const auto key = std::filesystem::path(path).filename().string() + "." + std::string(pass);
+      const auto file = dir / (key + ".features");
+      const auto bytes = input.features.size() * sizeof(input.features[0]);
+      const auto* data = reinterpret_cast<const char*>(input.features.data());
+      const std::string header = std::to_string(input.dimension) + " " + std::to_string(bytes) + "\n";
+      if (reference)
+      {
+        if (!std::filesystem::create_directory(dir / (key + ".lock")))
+          throw std::runtime_error("Duplicate matrix key: " + key);
+        std::ofstream out(file, std::ios::binary);
+        out << header;
+        out.write(data, bytes);
+        out.close();
+        if (!out) throw std::runtime_error("Matrix write failed: " + key);
+        say("Matrix written: " + key);
+      }
+      else
+      {
+        std::ifstream in(file, std::ios::binary);
+        std::string line;
+        if (!std::getline(in, line) || line + "\n" != header || std::filesystem::file_size(file) != header.size() + bytes)
+          throw std::runtime_error("Missing matrix or shape mismatch: " + key);
+        std::vector<char> chunk(1 << 20);
+        for (std::size_t pos = 0; pos < bytes; pos += chunk.size())
+        {
+          const auto count = std::min(chunk.size(), bytes - pos);
+          if (!in.read(chunk.data(), count) || std::memcmp(chunk.data(), data + pos, count) != 0)
+            throw std::runtime_error("Matrix mismatch: " + key + " chunk at byte " + std::to_string(pos));
+        }
+        say("Matrix identical: " + key);
+      }
+    }
     auto scored = CrossFitScorer::run(input, so, [&](const std::string& l) { say("Scorer " + l); });
     {
       // Charge-state sibling rescoring: siblings share the family fold, so first-pass scores are out-of-fold for each other.
