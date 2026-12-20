@@ -544,9 +544,13 @@ namespace OpenMS::OpenDIA
           Reduction red_plain, red_filtered;
           red_plain.slot.assign(local_to_global.size(), -1);
           red_filtered.slot.assign(local_to_global.size(), -1);
+          red_plain.best.reserve(local_to_global.size());
+          red_filtered.best.reserve(local_to_global.size());
           std::vector<std::uint32_t> seen_window;  ///< Windows (group positions) already counted for a, to skip repeats.
+          seen_window.reserve(h - g);
           std::vector<std::uint8_t> seen(h - g, 0);
           std::vector<Claim> claim_buffer;
+          claim_buffer.reserve(local_to_global.size());
           // Per bin, this thread's last scan start. Its windows come in rising rt_start, so a bin's start (the first entry
           // whose running-max rt_end reaches a.rt_start) usually only moves forward: a gallop from the last start replaces
           // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order. Above
