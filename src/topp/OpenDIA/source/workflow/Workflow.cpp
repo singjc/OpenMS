@@ -8,6 +8,7 @@
 
 #include <workflow/Workflow.h>
 #include <workflow/CrossRunRT.h>
+#include <workflow/RunPool.h>
 
 #include <extraction/FragmentGrid.h>
 #include <extraction/ParallelSort.h>
@@ -1409,6 +1410,19 @@ namespace OpenMS::OpenDIA
     return result;
   }
 
+  void RunAnalysis::rebalanceThreads_(const std::string& stage, const Log& say)
+  {
+    // A run left alone at the end takes every thread from its next stage on (the results do not depend on the threads).
+    const int budget = RunPool::threadBudget(options_.threads);
+    if (budget <= options_.threads) return;
+    options_.threads = budget;
+    SysInfo::setOmpThreadsOfThisThread(budget);
+#ifdef _OPENMP
+    if (!SysInfo::ompThreadCountIsGlobal()) omp_set_num_threads(budget);
+#endif
+    say("Threads: " + std::to_string(budget) + " from the " + stage + " (no run waiting)");
+  }
+
   void RunAnalysis::finishRun_(const std::string& path, RunResult& result, const Log& say)
   {
     if (options_.ipf.enabled)
@@ -1684,6 +1698,7 @@ namespace OpenMS::OpenDIA
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
+    rebalanceThreads_("pass " + std::string(pass), say);
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
     {
@@ -2258,6 +2273,7 @@ namespace OpenMS::OpenDIA
     std::vector<float>().swap(mf_block);
 
     // 6. Scorer.
+    rebalanceThreads_("scoring of pass " + std::string(pass), say);
     const auto t_score = std::chrono::steady_clock::now();
     CrossFitScorer::Input input;
     input.dimension = d;

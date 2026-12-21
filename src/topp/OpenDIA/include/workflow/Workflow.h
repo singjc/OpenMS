@@ -413,6 +413,8 @@ namespace OpenMS::OpenDIA
     /// Steps on the final @p result of a run, while the cache is open: the inference of peptidoforms
     /// (RunOptions::ipf.enabled, one more replay), then exportMaps_.
     void finishRun_(const std::string& path, RunResult& result, const Log& say);
+    /// Takes the larger thread budget of the run pool (RunPool::threadBudget) before @p stage, if any.
+    void rebalanceThreads_(const std::string& stage, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.
