@@ -184,6 +184,9 @@ namespace OpenMS::OpenDIA
     /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
+    /// Fit the RT refinement on the calibration anchors and skip the first full pass (one search/extract/score pass
+    /// with corrected RTs instead of two).
+    bool rt_refine_from_anchors = false;
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;
@@ -237,6 +240,8 @@ namespace OpenMS::OpenDIA
 
   /// Candidate peaks per precursor of the survey and the first pass with RunOptions::max_peaks = 0.
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
+  /// Candidate peaks of the passes after an anchor-trained RT refinement (no first pass gives adaptiveMaxPeaks).
+  inline constexpr std::size_t ANCHOR_REFINE_PEAKS = 24;
 
   /**
     @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).

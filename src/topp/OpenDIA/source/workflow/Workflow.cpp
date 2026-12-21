@@ -1304,6 +1304,42 @@ namespace OpenMS::OpenDIA
 
     // Steps 2-6.
     result.anchors = anchors;
+    if (options_.rt_refine && options_.rt_refine_from_anchors)
+    {
+      // Experimental: the RT refinement from the calibration anchors (targets, precursor order), one full pass only.
+      std::vector<std::pair<std::uint32_t, double>> rows;
+      for (const auto& [id, rt] : anchors)
+      {
+        const auto pi = lib.find(id);
+        if (pi == UINT32_MAX) continue;
+        const auto& p = lib.precursors[pi];
+        if (p.decoy || !p.has_library_rt || !std::isfinite(p.library_rt)) continue;
+        rows.emplace_back(pi, rt - cal.map(p.library_rt));
+      }
+      std::sort(rows.begin(), rows.end());
+      rows.erase(std::unique(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), rows.end());
+      std::vector<std::size_t> train;
+      std::vector<double> y;
+      std::vector<std::uint32_t> folds;
+      for (const auto& [pi, r] : rows)
+      {
+        train.push_back(pi);
+        y.push_back(r);
+        folds.push_back(lib.precursors[pi].rt_fold);
+      }
+      const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine (anchors)", say);
+      if (!refined.first.empty())
+      {
+        if (options_.max_peaks == 0) result.max_peaks = ANCHOR_REFINE_PEAKS;
+        say("Candidate peaks: " + std::to_string(result.max_peaks > 0 ? result.max_peaks : options_.max_peaks) +
+            " (RT refinement from anchors, no first pass)");
+        result.rt_correction = refined.first;
+        result.rt_tolerance_s = refined.second;
+        searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, nullptr, "rt_refined");
+        finishRun_(path, result, say);
+        return result;
+      }
+    }
     searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
     result.rt_correction.clear();
     result.rt_tolerance_s = cal.tolerance_s;

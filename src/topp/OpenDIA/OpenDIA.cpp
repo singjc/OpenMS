@@ -388,6 +388,7 @@ protected:
                   "A transferred target is accepted at a fixed q <= 0.01 (independent of -report:q) (about 1.3-1.6x run time)", true);
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
+    registerFlag_("calibration:rt_refine_from_anchors", "Advanced, experimental: fit the RT refinement on the calibration anchors instead of the IDs of a first full pass, and skip that pass (with -extraction:max_peaks 0, the later passes keep 24 candidate peaks)", true);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
@@ -647,6 +648,7 @@ protected:
       }
     }
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
+    options.rt_refine_from_anchors = getFlag_("calibration:rt_refine_from_anchors");
     options.cross_run_rt = !getFlag_("calibration:no_cross_run_rt");
     options.calibration.panel_targets = 40000;
     if (!getFlag_("extraction:no_spectrum_cache"))
