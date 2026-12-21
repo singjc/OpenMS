@@ -448,8 +448,11 @@ namespace OpenMS::OpenDIA
         if (constant.find(" fold " + std::to_string(f) + " ") == std::string::npos)
         {
           float lo = std::numeric_limits<float>::infinity(), hi = -lo;
-          for (const std::uint32_t r : rows_in_fold)
+          const std::ptrdiff_t m = static_cast<std::ptrdiff_t>(rows_in_fold.size());
+#pragma omp parallel for num_threads(threads) schedule(static) reduction(min:lo) reduction(max:hi)
+          for (std::ptrdiff_t i = 0; i < m; ++i)
           {
+            const std::uint32_t r = rows_in_fold[i];
             const float value = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
             next[r] = value;
             lo = std::min(lo, value);
@@ -459,8 +462,13 @@ namespace OpenMS::OpenDIA
         }
         else
         {
-          for (const std::uint32_t r : rows_in_fold)
+          const std::ptrdiff_t m = static_cast<std::ptrdiff_t>(rows_in_fold.size());
+#pragma omp parallel for num_threads(threads) schedule(static)
+          for (std::ptrdiff_t i = 0; i < m; ++i)
+          {
+            const std::uint32_t r = rows_in_fold[i];
             next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
+          }
         }
       }
       if (!constant.empty())
