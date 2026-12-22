@@ -413,7 +413,8 @@ namespace OpenMS::OpenDIA
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
                          const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial",
-                         const std::vector<double>& rt_window = {}, const std::vector<char>* population = nullptr);
+                         const std::vector<double>& rt_window = {}, const std::vector<char>* population = nullptr,
+                         const std::vector<double>* rt_error_offset = nullptr);
     /// Claim competition input from @p result's windows (two values per precursor, see run()).
     std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
     /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.

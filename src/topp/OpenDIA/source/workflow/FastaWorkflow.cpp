@@ -753,16 +753,15 @@ namespace OpenMS::OpenDIA
       std::ofstream apex_out(to_path(paths.library + ".survey_apex.tsv"));
       apex_out << "run_file\tprecursor_id\tapex_rt_s\tscore\n";
       apex_out.precision(9);
-      const auto final_lib = AnalysisLibrary::read(paths.library, "", log);
       for (std::size_t i = 0; i < survey_apices.size();) {
         const auto run = survey_apices[i].run, pi = survey_apices[i].precursor;
         std::size_t j = i + 1;
         while (j < survey_apices.size() && survey_apices[j].run == run && survey_apices[j].precursor == pi) ++j;
         const auto& a = *std::max_element(survey_apices.begin() + i, survey_apices.begin() + j, [](const auto& x, const auto& y) { return x.score < y.score; });
         const auto pair = survey_precursor_ids[pi] / 2;
-        const auto final_pi = final_lib.find(std::to_string(survey_precursor_ids[pi]));
-        if (final_pi != UINT32_MAX && keep && pair < keep->size() && (*keep)[pair])
-          apex_out << from_path(to_path(runs[run]).filename()) << '\t' << final_lib.precursors[final_pi].id << '\t' << a.apex << '\t' << a.score << '\n';
+        // Candidate IDs are the final library IDs (writeFinalLibrary keeps them); the run stage skips IDs it does not find.
+        if (keep && pair < keep->size() && (*keep)[pair])
+          apex_out << from_path(to_path(runs[run]).filename()) << '\t' << survey_precursor_ids[pi] << '\t' << a.apex << '\t' << a.score << '\n';
         i = j;
       }
       apex_out.close();

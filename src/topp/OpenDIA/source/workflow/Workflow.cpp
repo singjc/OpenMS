@@ -1438,7 +1438,10 @@ namespace OpenMS::OpenDIA
             }
             say("Survey anchor: run " + run_name + " anchored=" + std::to_string(anchored_count) + " of " + std::to_string(lib.precursors.size()) + " precursors (targets " + std::to_string(anchored_targets) + ", decoys " + std::to_string(anchored_decoys) + ") window=" + std::to_string(options_.survey_anchor_window) + " s");
           }
-          searchAndScore_(path, result, anchors, anchored, refined.second, say, t_run, &claim_rank, "rt_refined", rt_window);
+          std::vector<double> rt_error_offset(lib.precursors.size(), 0.0);
+          for (std::size_t i = 0; i < rt_error_offset.size(); ++i) rt_error_offset[i] = anchored[i] - refined.first[i];
+          searchAndScore_(path, result, anchors, anchored, refined.second, say, t_run, &claim_rank, "rt_refined", rt_window, nullptr,
+                          anchored_count > 0 ? &rt_error_offset : nullptr);
           finishRun_(path, result, say);
           return result;
         }
@@ -1798,7 +1801,7 @@ namespace OpenMS::OpenDIA
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                                     double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
                                     const std::vector<double>* claim_rank, std::string_view pass, const std::vector<double>& rt_window,
-                                    const std::vector<char>* population)
+                                    const std::vector<char>* population, const std::vector<double>* rt_error_offset)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
@@ -1822,6 +1825,8 @@ namespace OpenMS::OpenDIA
         {
           support = std::max(support, c.transition_support);
           candidates.push_back({pi, c});
+          // A search centred on another RT (survey anchor) keeps the RT error against the refined library RT.
+          if (rt_error_offset != nullptr && lib.precursors[pi].has_library_rt) candidates.back().peak.apex_rt_error_seconds += (*rt_error_offset)[pi];
         }
       };
       search_(path, cal, rt_correction, rt_tolerance_s, say, collect, pass, nullptr, false, rt_window, result.max_peaks);

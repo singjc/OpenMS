@@ -786,7 +786,7 @@ protected:
       scoring_path = paths.library;
       fasta_options = fo;
       fasta_paths = paths;
-    options.survey_hits_path = paths.library + ".survey_hits.tsv";
+      options.survey_hits_path = paths.library + ".survey_hits.tsv";
       options.survey_apex_path = paths.library + ".survey_apex.tsv";
     }
     if (getStringOption_("library:decoys") == "predict")
