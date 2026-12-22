@@ -187,6 +187,10 @@ namespace OpenMS::OpenDIA
     /// Fit the RT refinement on the calibration anchors and skip the first full pass (one search/extract/score pass
     /// with corrected RTs instead of two).
     bool rt_refine_from_anchors = false;
+    /// Use persisted FASTA survey hits to fit RT refinement and claim competition, skipping the initial full pass.
+    bool rt_refine_from_survey = false;
+    /// Extra artifact written by the FASTA library survey, if available.
+    std::string survey_hits_path;
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;
@@ -246,6 +250,7 @@ namespace OpenMS::OpenDIA
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
   /// Candidate peaks of the passes after an anchor-trained RT refinement (no first pass gives adaptiveMaxPeaks).
   inline constexpr std::size_t ANCHOR_REFINE_PEAKS = 24;
+  inline constexpr std::size_t SURVEY_REFINE_PEAKS = 16;
 
   /**
     @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).

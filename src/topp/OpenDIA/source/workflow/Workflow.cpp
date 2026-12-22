@@ -1341,7 +1341,76 @@ namespace OpenMS::OpenDIA
         return result;
       }
     }
-    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
+    if (options_.rt_refine && options_.rt_refine_from_survey)
+    {
+      struct Hit { std::uint32_t pi; bool decoy; double apex; double score; };
+      std::vector<Hit> hits;
+      const std::string run_name = std::filesystem::path(path).filename().string();
+      if (!options_.survey_hits_path.empty())
+      {
+        std::ifstream in(std::filesystem::path(options_.survey_hits_path));
+        std::string line;
+        if (in)
+        {
+          std::getline(in, line); // header
+          while (std::getline(in, line))
+          {
+            std::stringstream ss(line);
+            std::string file, id, decoy, apex, score, q;
+            if (!std::getline(ss, file, '\t') || file != run_name || !std::getline(ss, id, '\t') ||
+                !std::getline(ss, decoy, '\t') || !std::getline(ss, apex, '\t') || !std::getline(ss, score, '\t') || !std::getline(ss, q, '\t')) continue;
+            try
+            {
+              const auto pi = lib.find(id);
+              if (pi == UINT32_MAX || !std::isfinite(std::stod(apex)) || !std::isfinite(std::stod(score))) continue;
+              hits.push_back({pi, decoy == "1", std::stod(apex), std::stod(score)});
+            }
+            catch (const std::exception&) { continue; }
+          }
+        }
+      }
+      std::vector<std::size_t> train;
+      std::vector<double> y;
+      std::vector<std::uint32_t> folds;
+      std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
+      std::size_t target_claims = 0, decoy_claims = 0;
+      for (const auto& h : hits)
+      {
+        const auto& p = lib.precursors[h.pi];
+        if (!h.decoy && p.has_library_rt && std::isfinite(p.library_rt))
+        {
+          train.push_back(h.pi);
+          y.push_back(h.apex - cal.map(p.library_rt));
+          folds.push_back(p.rt_fold);
+        }
+        const auto rank = 2 * static_cast<std::size_t>(h.pi);
+        if (rank + 1 < claim_rank.size() && (std::isnan(claim_rank[rank]) || h.score > claim_rank[rank]))
+        {
+          claim_rank[rank] = h.score;
+          claim_rank[rank + 1] = h.apex;
+          h.decoy ? ++decoy_claims : ++target_claims;
+        }
+      }
+      if (train.size() >= options_.rt_refine_min_ids)
+      {
+        const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine (survey)", say);
+        if (!refined.first.empty())
+        {
+          say("Claim competition: survey claimants target=" + std::to_string(target_claims) + " decoy=" + std::to_string(decoy_claims));
+          if (options_.max_peaks == 0)
+          {
+            result.max_peaks = SURVEY_REFINE_PEAKS;
+            say("Candidate peaks: " + std::to_string(SURVEY_REFINE_PEAKS) + " (RT refinement from survey)");
+          }
+          result.rt_correction = refined.first;
+          result.rt_tolerance_s = refined.second;
+          searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
+          finishRun_(path, result, say);
+          return result;
+        }
+      }
+      say("WARNING: RT refinement from survey unavailable or insufficient for " + run_name + ", falling back to the normal path");
+    }
     result.rt_correction.clear();
     result.rt_tolerance_s = cal.tolerance_s;
     // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
