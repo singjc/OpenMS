@@ -165,7 +165,7 @@ namespace OpenMS::OpenDIA::SurveyModel
 
   std::vector<double> learnedSurvey(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs,
                                     const std::vector<std::uint32_t>& precursor, const std::vector<float>& x, const std::vector<float>& s1,
-                                    const std::function<void(const std::string&)>& say)
+                                    const std::function<void(const std::string&)>& say, std::vector<double>* row_score)
   {
     const std::size_t d = STAGE2_FEATURES;
     const std::size_t np = lib.precursors.size(), n = precursor.size();
@@ -182,6 +182,7 @@ namespace OpenMS::OpenDIA::SurveyModel
       }
     };
     std::vector<double> score(s1.begin(), s1.end());
+    if (row_score) *row_score = score;
     reduce(score);
     std::vector<double> coef;
     for (int round = 0; round < 2; ++round)
@@ -256,6 +257,7 @@ namespace OpenMS::OpenDIA::SurveyModel
         }
       }
       reduce(next);
+      if (row_score) *row_score = next;
       say("FASTA survey: learned round " + std::to_string(round + 1) + " rows=" + std::to_string(n) + " positives=" + std::to_string(positives_total));
     }
     std::string text;
