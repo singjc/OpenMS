@@ -1373,9 +1373,11 @@ namespace OpenMS::OpenDIA
       std::vector<double> y;
       std::vector<std::uint32_t> folds;
       std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
+      std::vector<std::size_t> target_hit(lib.pairs, SIZE_MAX), decoy_hit(lib.pairs, SIZE_MAX);
       std::size_t target_claims = 0, decoy_claims = 0;
-      for (const auto& h : hits)
+      for (std::size_t hi = 0; hi < hits.size(); ++hi)
       {
+        const auto& h = hits[hi];
         const auto& p = lib.precursors[h.pi];
         if (!h.decoy && p.has_library_rt && std::isfinite(p.library_rt))
         {
@@ -1383,13 +1385,22 @@ namespace OpenMS::OpenDIA
           y.push_back(h.apex - cal.map(p.library_rt));
           folds.push_back(p.rt_fold);
         }
-        const auto rank = 2 * static_cast<std::size_t>(h.pi);
-        if (rank + 1 < claim_rank.size() && (std::isnan(claim_rank[rank]) || h.score > claim_rank[rank]))
+        const auto pair = static_cast<std::size_t>(h.pi) / 2;
+        if (pair < lib.pairs)
         {
-          claim_rank[rank] = h.score;
-          claim_rank[rank + 1] = h.apex;
-          h.decoy ? ++decoy_claims : ++target_claims;
+          auto& slot = h.decoy ? decoy_hit[pair] : target_hit[pair];
+          if (slot == SIZE_MAX || h.score > hits[slot].score) slot = hi;
         }
+      }
+      for (std::size_t pair = 0; pair < lib.pairs; ++pair)
+      {
+        const auto ti = target_hit[pair], di = decoy_hit[pair];
+        const auto winner = ti == SIZE_MAX ? di : (di == SIZE_MAX ? ti : (hits[ti].score > hits[di].score ? ti : di));
+        if (winner == SIZE_MAX) continue;
+        const auto rank = 2 * static_cast<std::size_t>(hits[winner].pi);
+        claim_rank[rank] = hits[winner].score;
+        claim_rank[rank + 1] = hits[winner].apex;
+        hits[winner].decoy ? ++decoy_claims : ++target_claims;
       }
       if (train.size() >= options_.rt_refine_min_ids)
       {
