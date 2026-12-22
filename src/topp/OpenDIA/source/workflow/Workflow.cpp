@@ -29,6 +29,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -1345,10 +1346,10 @@ namespace OpenMS::OpenDIA
     {
       struct Hit { std::uint32_t pi; bool decoy; double apex; double score; };
       std::vector<Hit> hits;
-      const std::string run_name = std::filesystem::path(path).filename().string();
+      const std::string run_name = from_path(to_path(path).filename());
       if (!options_.survey_hits_path.empty())
       {
-        std::ifstream in(std::filesystem::path(options_.survey_hits_path));
+        std::ifstream in(to_path(options_.survey_hits_path));
         std::string line;
         if (in)
         {
@@ -1385,7 +1386,7 @@ namespace OpenMS::OpenDIA
           y.push_back(h.apex - cal.map(p.library_rt));
           folds.push_back(p.rt_fold);
         }
-        const auto pair = static_cast<std::size_t>(h.pi) / 2;
+        const auto pair = lib.precursors[h.pi].pair;
         if (pair < lib.pairs)
         {
           auto& slot = h.decoy ? decoy_hit[pair] : target_hit[pair];
@@ -1405,6 +1406,7 @@ namespace OpenMS::OpenDIA
       if (train.size() >= options_.rt_refine_min_ids)
       {
         const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine (survey)", say);
+        say("Survey hits: run " + run_name + " read=" + std::to_string(hits.size()) + " train=" + std::to_string(train.size()));
         if (!refined.first.empty())
         {
           say("Claim competition: survey claimants target=" + std::to_string(target_claims) + " decoy=" + std::to_string(decoy_claims));
@@ -1422,6 +1424,7 @@ namespace OpenMS::OpenDIA
       }
       say("WARNING: RT refinement from survey unavailable or insufficient for " + run_name + ", falling back to the normal path");
     }
+    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
     result.rt_correction.clear();
     result.rt_tolerance_s = cal.tolerance_s;
     // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
