@@ -191,6 +191,9 @@ namespace OpenMS::OpenDIA
     bool rt_refine_from_survey = false;
     /// Extra artifact written by the FASTA library survey, if available.
     std::string survey_hits_path;
+    /// Optional half-width for searching around persisted FASTA survey stage-2 apices.
+    double survey_anchor_window = 0.0;
+    std::string survey_apex_path;
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;

@@ -1417,7 +1417,28 @@ namespace OpenMS::OpenDIA
           }
           result.rt_correction = refined.first;
           result.rt_tolerance_s = refined.second;
-          searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
+          std::vector<double> anchored = refined.first, rt_window(lib.precursors.size(), 0.0);
+          std::size_t anchored_count = 0, anchored_targets = 0, anchored_decoys = 0;
+          if (options_.survey_anchor_window > 0.0 && !options_.survey_apex_path.empty())
+          {
+            std::ifstream apex_in(to_path(options_.survey_apex_path));
+            std::string apex_line;
+            if (apex_in) {
+              std::getline(apex_in, apex_line);
+              while (std::getline(apex_in, apex_line)) {
+                std::stringstream ss(apex_line); std::string file, id, apex, score;
+                if (!std::getline(ss, file, '\t') || file != run_name || !std::getline(ss, id, '\t') || !std::getline(ss, apex, '\t') || !std::getline(ss, score, '\t')) continue;
+                try {
+                  const auto pi = lib.find(id); const double a = std::stod(apex);
+                  if (pi == UINT32_MAX || !std::isfinite(a) || !lib.precursors[pi].has_library_rt || !std::isfinite(lib.precursors[pi].library_rt)) continue;
+                  anchored[pi] = a - cal.map(lib.precursors[pi].library_rt); rt_window[pi] = options_.survey_anchor_window; ++anchored_count;
+                  lib.precursors[pi].decoy ? ++anchored_decoys : ++anchored_targets;
+                } catch (const std::exception&) { continue; }
+              }
+            }
+            say("Survey anchor: run " + run_name + " anchored=" + std::to_string(anchored_count) + " of " + std::to_string(lib.precursors.size()) + " precursors (targets " + std::to_string(anchored_targets) + ", decoys " + std::to_string(anchored_decoys) + ") window=" + std::to_string(options_.survey_anchor_window) + " s");
+          }
+          searchAndScore_(path, result, anchors, anchored, refined.second, say, t_run, &claim_rank, "rt_refined", rt_window);
           finishRun_(path, result, say);
           return result;
         }

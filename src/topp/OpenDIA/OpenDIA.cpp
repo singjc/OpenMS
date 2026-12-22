@@ -395,6 +395,8 @@ protected:
     setMinInt_("calibration:rt_refine_min_ids", 1);
     registerFlag_("calibration:rt_refine_from_anchors", "Advanced, experimental: fit the RT refinement on the calibration anchors instead of the IDs of a first full pass, and skip that pass (with -extraction:max_peaks 0, the later passes keep 24 candidate peaks)", true);
     registerFlag_("calibration:rt_refine_from_survey", "Advanced, experimental: use persisted FASTA survey hits for RT refinement and claim competition instead of an initial full pass (falls back if unavailable or insufficient)", true);
+    registerDoubleOption_("calibration:survey_anchor_window", "<seconds>", 0.0, "Advanced: search survey-refined runs around each precursor's survey stage-2 apex with this half-width; 0 = off", false, true);
+    setMinFloat_("calibration:survey_anchor_window", 0.0);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
@@ -656,6 +658,7 @@ protected:
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
     options.rt_refine_from_anchors = getFlag_("calibration:rt_refine_from_anchors");
     options.rt_refine_from_survey = getFlag_("calibration:rt_refine_from_survey");
+    options.survey_anchor_window = getDoubleOption_("calibration:survey_anchor_window");
     if (options.rt_refine_from_anchors && options.rt_refine_from_survey)
     {
       writeLogError_("-calibration:rt_refine_from_anchors and -calibration:rt_refine_from_survey are mutually exclusive.");
@@ -783,7 +786,8 @@ protected:
       scoring_path = paths.library;
       fasta_options = fo;
       fasta_paths = paths;
-      options.survey_hits_path = paths.library + ".survey_hits.tsv";
+    options.survey_hits_path = paths.library + ".survey_hits.tsv";
+      options.survey_apex_path = paths.library + ".survey_apex.tsv";
     }
     if (getStringOption_("library:decoys") == "predict")
     {

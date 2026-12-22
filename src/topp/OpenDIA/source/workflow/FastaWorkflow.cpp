@@ -342,6 +342,9 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint64_t> tie;
     struct SurveyHit { std::size_t run; std::uint64_t id; bool decoy; double apex; double score; double q; };
     std::vector<SurveyHit> survey_hits;
+    struct SurveyApex { std::uint32_t run; std::uint32_t precursor; float apex; float score; };
+    std::vector<SurveyApex> survey_apices;
+    std::vector<std::uint64_t> survey_precursor_ids;
     bool survey_hits_ready = false;
     std::string survey_key;
     if (options.prefilter_pairs > 0 || options.survey_only)
@@ -523,8 +526,13 @@ namespace OpenMS::OpenDIA
         const std::vector<double> learned = SurveyModel::learnedSurvey(lib, pair_of, pairs, learn_precursor, learn_x, learn_s1, say, &learned_rows);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           (lib.precursors[i].decoy ? best_decoy : best_target)[pair_of[i]] = learned[i];
+        survey_precursor_ids.resize(lib.precursors.size());
+        for (std::size_t i = 0; i < lib.precursors.size(); ++i) survey_precursor_ids[i] = std::stoull(std::string(lib.precursors[i].id));
         if (learned_rows.size() == learn_precursor.size())
         {
+          survey_apices.reserve(learn_precursor.size());
+          for (std::size_t row = 0; row < learn_precursor.size(); ++row)
+            survey_apices.push_back({static_cast<std::uint32_t>(learn_run[row]), learn_precursor[row], static_cast<float>(learn_apex[row]), static_cast<float>(learned_rows[row])});
           const std::size_t nr = runs.size();
           std::vector<std::vector<double>> target(nr, std::vector<double>(pairs, 0.0)), decoy = target;
           std::vector<std::vector<std::size_t>> target_row(nr, std::vector<std::size_t>(pairs, SIZE_MAX)), decoy_row = target_row;
@@ -739,6 +747,28 @@ namespace OpenMS::OpenDIA
         out << from_path(to_path(runs[h.run]).filename()) << '\t' << h.id << '\t' << h.decoy << '\t' << h.apex << '\t' << h.score << '\t' << h.q << '\n';
       out.close();
       if (!out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, paths.library + ".survey_hits.tsv");
+      std::sort(survey_apices.begin(), survey_apices.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.run, a.precursor, a.score) < std::tie(b.run, b.precursor, b.score);
+      });
+      std::ofstream apex_out(to_path(paths.library + ".survey_apex.tsv"));
+      apex_out << "run_file\tprecursor_id\tapex_rt_s\tscore\n";
+      apex_out.precision(9);
+      const auto final_lib = AnalysisLibrary::read(paths.library, "", log);
+      for (std::size_t i = 0; i < survey_apices.size();) {
+        const auto run = survey_apices[i].run, pi = survey_apices[i].precursor;
+        std::size_t j = i + 1;
+        while (j < survey_apices.size() && survey_apices[j].run == run && survey_apices[j].precursor == pi) ++j;
+        const auto& a = *std::max_element(survey_apices.begin() + i, survey_apices.begin() + j, [](const auto& x, const auto& y) { return x.score < y.score; });
+        const auto pair = survey_precursor_ids[pi] / 2;
+        const auto final_pi = final_lib.find(std::to_string(survey_precursor_ids[pi]));
+        if (final_pi != UINT32_MAX && keep && pair < keep->size() && (*keep)[pair])
+          apex_out << from_path(to_path(runs[run]).filename()) << '\t' << final_lib.precursors[final_pi].id << '\t' << a.apex << '\t' << a.score << '\n';
+        i = j;
+      }
+      apex_out.close();
+      if (!apex_out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, paths.library + ".survey_apex.tsv");
+      survey_apices.clear();
+      survey_apices.shrink_to_fit();
     }
     return paths;
   }
