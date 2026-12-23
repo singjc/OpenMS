@@ -1101,6 +1101,26 @@ void runLogTests()
   require(printed == std::vector<std::string>{"first", "second"}, "blocks print in start order");
 }
 
+void windowPruneTests()
+{
+  std::vector<WindowPrune::Candidate> c(6);
+  for (std::size_t i = 0; i < c.size(); ++i)
+  {
+    c[i].precursor = i < 3 ? 0 : 1;
+    c[i].decoy = c[i].precursor == 1;
+    c[i].peak.peak_rank = static_cast<std::uint16_t>(i % 3);
+    c[i].peak.rt_apex = 10.0 + static_cast<double>(i % 3) * 2.0;
+    c[i].peak.coelution = static_cast<double>(2 - i % 3);
+  }
+  const std::vector<double> claim = {1.0, 14.0, 1.0, 14.0};
+  const auto kept = WindowPrune::keep(c, 1, "rank", &claim, 5.0);
+  require(kept.size() == 4, "window prune keeps K plus the survey apex for each precursor");
+  require(std::find(kept.begin(), kept.end(), 2) != kept.end() && std::find(kept.begin(), kept.end(), 5) != kept.end(),
+          "window prune keeps the nearest survey apex for target and decoy");
+  const auto off = WindowPrune::keep(c, 0, "model", &claim, 5.0);
+  require(off.size() == c.size(), "window prune K zero is unchanged");
+}
+
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
@@ -1109,6 +1129,7 @@ int main(int argc, char** argv)
   runPoolTests();
   runLogTests();
   adaptivePeakTests();
+  windowPruneTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);

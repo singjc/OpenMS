@@ -44,6 +44,7 @@
 #include <fstream>
 #include <map>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <numeric>
@@ -59,6 +60,61 @@
 
 namespace OpenMS::OpenDIA
 {
+  namespace WindowPrune
+  {
+    namespace
+    {
+      double preScore(const Candidate& c, double survey_apex, double rt_tolerance_s)
+      {
+        const auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        const double rt = rt_tolerance_s > 0.0 ? std::abs(c.peak.apex_rt_error_seconds) / rt_tolerance_s : 0.0;
+        const double survey = std::isfinite(survey_apex) && rt_tolerance_s > 0.0
+                                ? std::abs(c.peak.rt_apex - survey_apex) / rt_tolerance_s : 0.0;
+        return 2.0 * finite(c.peak.coelution) + 0.25 * finite(c.peak.transition_support) +
+               0.15 * std::log1p(finite(c.peak.matched_scans)) + 0.10 * std::log1p(std::max(0.0, finite(c.peak.area))) +
+               0.10 * std::log1p(std::max(0.0, finite(c.peak.apex_intensity))) + 0.05 * std::log1p(c.peak.peaks_in_window) -
+               0.5 * rt - 0.75 * survey;
+      }
+    }
+
+    std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
+                                  const std::vector<double>* claim_rank, double apex_tolerance_s)
+    {
+      std::vector<std::size_t> result;
+      if (k == 0 || candidates.empty())
+      {
+        result.resize(candidates.size());
+        std::iota(result.begin(), result.end(), 0);
+        return result;
+      }
+      std::map<std::uint32_t, std::vector<std::size_t>> by_precursor;
+      for (std::size_t i = 0; i < candidates.size(); ++i) by_precursor[candidates[i].precursor].push_back(i);
+      for (const auto& [pi, rows] : by_precursor)
+      {
+        std::vector<std::size_t> order = rows;
+        const double survey_apex = claim_rank && 2 * pi + 1 < claim_rank->size() ? (*claim_rank)[2 * pi + 1] : NAN;
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+        {
+          const auto& x = candidates[a].peak;
+          const auto& y = candidates[b].peak;
+          const double sx = mode == "rank" ? -static_cast<double>(x.peak_rank) : preScore(candidates[a], survey_apex, apex_tolerance_s);
+          const double sy = mode == "rank" ? -static_cast<double>(y.peak_rank) : preScore(candidates[b], survey_apex, apex_tolerance_s);
+          return sx != sy ? sx > sy : a < b;
+        });
+        order.resize(std::min(k, order.size()));
+        if (claim_rank && 2 * pi + 1 < claim_rank->size() && std::isfinite(survey_apex))
+        {
+          const auto nearest = *std::min_element(rows.begin(), rows.end(), [&](std::size_t a, std::size_t b)
+          { return std::abs(candidates[a].peak.rt_apex - survey_apex) < std::abs(candidates[b].peak.rt_apex - survey_apex); });
+          if (std::find(order.begin(), order.end(), nearest) == order.end()) order.push_back(nearest);
+        }
+        result.insert(result.end(), order.begin(), order.end());
+      }
+      std::sort(result.begin(), result.end());
+      return result;
+    }
+  }
+
   namespace
   {
     constexpr std::size_t K12 = FragmentGrid::FRAGMENTS;
@@ -1735,6 +1791,62 @@ namespace OpenMS::OpenDIA
         w.candidate = static_cast<std::uint32_t>(row);
         w.peak = c.peak;
       }
+    }
+    static const std::size_t prune_k = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_PRUNE_K");
+      if (!value) return std::size_t{0};
+      char* end = nullptr;
+      const auto parsed = std::strtoull(value, &end, 10);
+      return end && *end == '\0' ? static_cast<std::size_t>(parsed) : std::size_t{0};
+    }();
+    static const std::string prune_mode = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_PRUNE_MODE");
+      return value && *value ? std::string(value) : std::string("model");
+    }();
+    if (prune_k > 0 && !result.windows.empty())
+    {
+      std::vector<WindowPrune::Candidate> input;
+      input.reserve(result.windows.size());
+      std::size_t train_pos = 0, train_neg = 0;
+      for (const auto& w : result.windows)
+      {
+        WindowPrune::Candidate c;
+        c.precursor = w.precursor;
+        c.peak = w.peak;
+        c.decoy = lib.precursors[c.precursor].decoy;
+        input.push_back(c);
+        if (claim_rank != nullptr && 2 * c.precursor + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * c.precursor + 1]))
+        {
+          const double d = std::abs(c.peak.rt_apex - (*claim_rank)[2 * c.precursor + 1]);
+          if (d <= 3.0) lib.precursors[c.precursor].decoy ? ++train_neg : ++train_pos;
+        }
+      }
+      const auto kept = WindowPrune::keep(input, prune_k, prune_mode, claim_rank, rt_tolerance_s);
+      std::size_t survey_total = 0, survey_survived = 0;
+      if (claim_rank != nullptr)
+      {
+        for (std::size_t pi = 0; pi < lib.precursors.size(); ++pi)
+        {
+          if (lib.precursors[pi].decoy || 2 * pi + 1 >= claim_rank->size() || !std::isfinite((*claim_rank)[2 * pi + 1])) continue;
+          ++survey_total;
+          for (const auto i : kept)
+            if (input[i].precursor == pi && std::abs(input[i].peak.rt_apex - (*claim_rank)[2 * pi + 1]) <= options_.anchor_apex_s)
+            { ++survey_survived; break; }
+        }
+      }
+      std::vector<RunWindow> reduced;
+      reduced.reserve(kept.size());
+      for (const auto i : kept) reduced.push_back(std::move(result.windows[i]));
+      const std::size_t before = result.windows.size();
+      result.windows = std::move(reduced);
+      std::unordered_set<std::uint32_t> precursor_ids;
+      for (const auto& c : input) precursor_ids.insert(c.precursor);
+      say("Window prune: mode=" + prune_mode + " k=" + std::to_string(prune_k) + " windows_before=" + std::to_string(before) +
+          " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursor_ids.size()) +
+          " survey_apex_kept=" + std::to_string(survey_total == 0 ? 0.0 : double(survey_survived) / survey_total) +
+          " train_pos=" + std::to_string(train_pos) + " train_neg=" + std::to_string(train_neg));
     }
     auto& windows = result.windows;
     const std::size_t n = windows.size();

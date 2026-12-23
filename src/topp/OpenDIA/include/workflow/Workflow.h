@@ -33,6 +33,19 @@
 
 namespace OpenMS::OpenDIA
 {
+  namespace WindowPrune
+  {
+    struct Candidate
+    {
+      std::uint32_t precursor = 0;
+      SearchPeak peak;
+      bool decoy = false;
+    };
+
+    std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
+                                  const std::vector<double>* claim_rank, double apex_tolerance_s);
+  }
+
   /**
     @brief The library of one OpenDIA analysis: precursors with their target-decoy pairing, peptide family, fold, the
     search fragments (up to 6) and the scoring fragments (up to 12).
