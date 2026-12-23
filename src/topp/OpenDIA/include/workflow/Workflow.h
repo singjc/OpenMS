@@ -250,7 +250,9 @@ namespace OpenMS::OpenDIA
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
   /// Candidate peaks of the passes after an anchor-trained RT refinement (no first pass gives adaptiveMaxPeaks).
   inline constexpr std::size_t ANCHOR_REFINE_PEAKS = 24;
-  inline constexpr std::size_t SURVEY_REFINE_PEAKS = 16;
+  /// Candidate peaks of the passes after a survey-trained RT refinement (-calibration:rt_refine_from_survey).
+  /// 28 keeps the RT-refined IDs within 1% of the adaptive count on PXD046444 and PXD028735; 16 lost 1.5-2.4%.
+  inline constexpr std::size_t SURVEY_REFINE_PEAKS = 28;
 
   /**
     @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).
