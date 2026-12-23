@@ -1199,15 +1199,17 @@ namespace OpenMS::OpenDIA
       result.log.push_back(line + memoryNote());
       if (log_) log_(result.log.back());
     };
-    const auto t_run = std::chrono::steady_clock::now();
-    struct CacheScope
-    {
-      RunAnalysis& analysis;
-      const std::string& path;
-      ~CacheScope() { analysis.closeCache_(path); }
-    } cache_scope{*this, path};
+    struct CacheScope { RunAnalysis& analysis; const std::string& path; ~CacheScope() { analysis.closeCache_(path); } } cache_scope{*this, path};
     openCache_(path, say);
-    calibrate_(path, result, say, t_run);
+    calibrate_(path, result, say, std::chrono::steady_clock::now());
+    auto surveyed = surveySearch_(path, result, say);
+    surveyed.calibration_json = std::move(result.calibration_json);
+    surveyed.log = std::move(result.log);
+    return surveyed;
+  }
+
+  RunAnalysis::Survey RunAnalysis::surveySearch_(const std::string& path, const RunResult& result, const Log& say)
+  {
     Survey survey;
     const std::size_t np = library_.precursors.size();
     SearchPeak none;
@@ -1277,8 +1279,6 @@ namespace OpenMS::OpenDIA
       };
       search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, keep_nearest, "survey2", &apex, true);
     }
-    survey.calibration_json = std::move(result.calibration_json);
-    survey.log = std::move(result.log);
     return survey;
   }
 
@@ -1301,8 +1301,9 @@ namespace OpenMS::OpenDIA
     openCache_(path, say);
     const auto anchors = calibrate_(path, result, say, t_run);
     result.anchors = anchors;
-    const auto survey = this->survey(path);
-    result.calibration_json = survey.calibration_json;
+    const auto survey_start = std::chrono::steady_clock::now();
+    const auto survey = surveySearch_(path, result, say);
+    const double survey_seconds = seconds(survey_start);
     const auto& lib = library_;
     std::vector<std::size_t> pair_of(lib.precursors.size());
     std::size_t pairs = 0;
@@ -1344,7 +1345,8 @@ namespace OpenMS::OpenDIA
     std::vector<double> y;
     std::vector<std::uint32_t> folds;
     std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
-    std::size_t hits = 0;
+    std::size_t target_hits = 0, decoy_hits = 0;
+    const std::size_t stage1_precursors = std::count_if(survey.best.begin(), survey.best.end(), [](const auto& peak) { return peak.precursor != UINT32_MAX; });
     for (std::size_t k = 0; k < pairs; ++k)
     {
       const auto tr = target_row[k], dr = decoy_row[k];
@@ -1360,9 +1362,11 @@ namespace OpenMS::OpenDIA
         y.push_back(apex[row] - result.calibration.map(lib.precursors[pi].library_rt));
         folds.push_back(lib.precursors[pi].rt_fold);
       }
-      ++hits;
+      (lib.precursors[pi].decoy ? decoy_hits : target_hits) += 1;
     }
-    say("Run survey hits: " + std::to_string(hits) + ", training IDs=" + std::to_string(train.size()));
+    say("Run survey: stage1_precursors=" + std::to_string(stage1_precursors) + " stage2_rows=" + std::to_string(precursor.size()) +
+        " stage2_pairs=" + std::to_string(pairs) + " hits_target=" + std::to_string(target_hits) + " hits_decoy=" + std::to_string(decoy_hits) +
+        " training_ids=" + std::to_string(train.size()) + " survey_seconds=" + std::to_string(survey_seconds));
     result.rt_tolerance_s = result.calibration.tolerance_s;
     if (options_.rt_refine && train.size() >= options_.rt_refine_min_ids)
     {
@@ -1377,8 +1381,9 @@ namespace OpenMS::OpenDIA
       }
       else
       {
-        say("RT refinement is not available. Search with the calibration RT map.");
-        searchAndScore_(path, result, anchors, {}, result.calibration.tolerance_s, say, t_run, nullptr, "calibrated");
+        result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
+        say("Candidate peaks: " + std::to_string(result.max_peaks) + " (calibrated RT map)");
+        searchAndScore_(path, result, anchors, {}, result.calibration.tolerance_s, say, t_run, &claim_rank, "calibrated");
       }
     }
     else

@@ -213,7 +213,7 @@ namespace OpenMS::OpenDIA::SurveyModel
       // A fold without training rows has no model: keep the statistic of the previous round (stage 1 before the
       // first round) for every pair, so that all pairs stay on one scale.
       bool trainable = true;
-      for (std::size_t fold = 0; fold < 3; ++fold) trainable = trainable && !(fold_pos[fold].empty() && fold_neg[fold].empty());
+      for (std::size_t fold = 0; fold < 3; ++fold) trainable = trainable && !fold_pos[fold].empty() && !fold_neg[fold].empty();
       if (!trainable)
       {
         say("FASTA survey: learned round " + std::to_string(round + 1) + " skipped, a fold has no training rows");

@@ -373,6 +373,7 @@ namespace OpenMS::OpenDIA
     /// (precursor ID, run RT).
     std::vector<std::pair<std::string, double>> calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                            std::chrono::steady_clock::time_point t_run);
+    Survey surveySearch_(const std::string& path, const RunResult& calibrated, const Log& say);
     /// The library side of precursor @p pi for the calibration; false without fragments.
     bool describe_(std::uint32_t pi, CalibrationPrecursor& out) const;
     /// The finished spectrum-centric search (PanelSearch) of the run over the library's search pairs (both members
