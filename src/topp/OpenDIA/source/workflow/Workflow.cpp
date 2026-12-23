@@ -1551,11 +1551,10 @@ namespace OpenMS::OpenDIA
       return false;
     }
     const std::vector<double> claim_rank = claimRanks_(result, say);
-    std::vector<char> population;
-    if (options_.cross_run_population != "all")
+    // Population of the cross-run pass: the transferred pairs, the anchors (scorer seeds) and every pair confident in
+    // the earlier pass.
+    std::vector<char> population = take;
     {
-      // Transferred pairs, the anchors (scorer seeds) and, for "confident", every pair confident in the earlier pass.
-      population = take;
       const auto add_pair = [&](std::uint32_t pi)
       {
         population[pi] = 1;
@@ -1567,10 +1566,9 @@ namespace OpenMS::OpenDIA
         const auto it = lib.index.find(id);
         if (it != lib.index.end()) add_pair(it->second);
       }
-      if (options_.cross_run_population == "confident")
-        for (const auto& w : result.windows)
-          if (w.q_value <= 0.01 && !lib.precursors[w.precursor].decoy) add_pair(w.precursor);
-      say("Cross-run population: " + options_.cross_run_population + " precursors=" +
+      for (const auto& w : result.windows)
+        if (w.q_value <= 0.01 && !lib.precursors[w.precursor].decoy) add_pair(w.precursor);
+      say("Cross-run population: precursors=" +
           std::to_string(std::count(population.begin(), population.end(), char(1))) + " of " + std::to_string(population.size()));
     }
     std::vector<RunWindow> old_windows = std::move(result.windows);
