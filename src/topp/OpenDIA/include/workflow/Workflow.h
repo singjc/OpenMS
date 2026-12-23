@@ -373,15 +373,18 @@ namespace OpenMS::OpenDIA
     /// (precursor ID, run RT).
     std::vector<std::pair<std::string, double>> calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                            std::chrono::steady_clock::time_point t_run);
-    Survey surveySearch_(const std::string& path, const RunResult& calibrated, const Log& say);
+    /// Stages 1 and 2 of the survey with the open spectrum cache and the calibration of @p calibrated. @p all_pairs:
+    /// stage 1 searches every target-decoy pair of the library (run stage); else AnalysisLibrary::search_pairs.
+    Survey surveySearch_(const std::string& path, const RunResult& calibrated, const Log& say, bool all_pairs);
     /// The library side of precursor @p pi for the calibration; false without fragments.
     bool describe_(std::uint32_t pi, CalibrationPrecursor& out) const;
     /// The finished spectrum-centric search (PanelSearch) of the run over the library's search pairs (both members
     /// calibrate), with all b and y ions of each sequence. With @p sample, over an even sample of
     /// CalibrationOptions::search_pool of them.
     /// With @p cal: the calibrated search of the survey (survey()), with the library fragments.
+    /// With @p pool: search these pairs instead of AnalysisLibrary::search_pairs (or calibration_pairs).
     PanelSearch panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample = false,
-                             const CalibrationRT* cal = nullptr);
+                             const CalibrationRT* cal = nullptr, const PanelSearch::Pairs* pool = nullptr);
     /// Step 2: deliver each library precursor's candidates when its RT window closes. @p max_peaks: candidate peaks
     /// per precursor (0: RunOptions::max_peaks, else AUTO_INITIAL_PEAKS).
     void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,

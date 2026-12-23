@@ -912,11 +912,11 @@ namespace OpenMS::OpenDIA
   }
 
   PanelSearch RunAnalysis::panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample,
-                                        const CalibrationRT* cal)
+                                        const CalibrationRT* cal, const PanelSearch::Pairs* pool_override)
   {
     const auto t0 = std::chrono::steady_clock::now();
     const auto& lib = library_;
-    const auto& pool = lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs;
+    const auto& pool = pool_override != nullptr ? *pool_override : (lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs);
     PanelSearch::Pairs eligible;
     const auto eligible_member = [&](std::uint32_t pi)
     {
@@ -1202,13 +1202,13 @@ namespace OpenMS::OpenDIA
     struct CacheScope { RunAnalysis& analysis; const std::string& path; ~CacheScope() { analysis.closeCache_(path); } } cache_scope{*this, path};
     openCache_(path, say);
     calibrate_(path, result, say, std::chrono::steady_clock::now());
-    auto surveyed = surveySearch_(path, result, say);
+    auto surveyed = surveySearch_(path, result, say, false);
     surveyed.calibration_json = std::move(result.calibration_json);
     surveyed.log = std::move(result.log);
     return surveyed;
   }
 
-  RunAnalysis::Survey RunAnalysis::surveySearch_(const std::string& path, const RunResult& result, const Log& say)
+  RunAnalysis::Survey RunAnalysis::surveySearch_(const std::string& path, const RunResult& result, const Log& say, bool all_pairs)
   {
     Survey survey;
     const std::size_t np = library_.precursors.size();
@@ -1220,7 +1220,23 @@ namespace OpenMS::OpenDIA
     {
       // Stage 1: the calibrated spectrum search. The best spectrum of a precursor gives its apex.
       const CalibrationRT& cal = result.calibration;
-      const PanelSearch search = panelSearch_(path, options_.calibration, say, false, &cal);
+      // The FASTA survey library sets search_pairs to every pair. In the run stage, the survey searches every
+      // target-decoy pair of the library (search_pairs or calibration_pairs can hold fewer).
+      PanelSearch::Pairs every_pair;
+      if (all_pairs)
+      {
+        constexpr auto none_pi = std::numeric_limits<std::uint32_t>::max();
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> members(library_.pairs, {none_pi, none_pi});
+        for (std::uint32_t i = 0; i < np; ++i)
+        {
+          const auto& p = library_.precursors[i];
+          if (p.pair >= members.size()) continue;
+          (p.decoy ? members[p.pair].second : members[p.pair].first) = i;
+        }
+        for (const auto& m : members)
+          if (m.first != none_pi && m.second != none_pi) every_pair.push_back(m);
+      }
+      const PanelSearch search = panelSearch_(path, options_.calibration, say, false, &cal, every_pair.empty() ? nullptr : &every_pair);
       for (std::size_t k = 0; k < search.pairs().size(); ++k)
         for (std::size_t side = 0; side < 2; ++side)
         {
@@ -1302,7 +1318,7 @@ namespace OpenMS::OpenDIA
     const auto anchors = calibrate_(path, result, say, t_run);
     result.anchors = anchors;
     const auto survey_start = std::chrono::steady_clock::now();
-    const auto survey = surveySearch_(path, result, say);
+    const auto survey = surveySearch_(path, result, say, true);
     const double survey_seconds = seconds(survey_start);
     const auto& lib = library_;
     std::vector<std::size_t> pair_of(lib.precursors.size());
