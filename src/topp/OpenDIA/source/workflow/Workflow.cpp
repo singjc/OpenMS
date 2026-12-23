@@ -87,28 +87,37 @@ namespace OpenMS::OpenDIA
         std::iota(result.begin(), result.end(), 0);
         return result;
       }
-      std::map<std::uint32_t, std::vector<std::size_t>> by_precursor;
-      for (std::size_t i = 0; i < candidates.size(); ++i) by_precursor[candidates[i].precursor].push_back(i);
-      for (const auto& [pi, rows] : by_precursor)
+      const auto apex_of = [&](std::uint32_t pi)
+      { return claim_rank && 2 * std::size_t(pi) + 1 < claim_rank->size() ? (*claim_rank)[2 * std::size_t(pi) + 1] : NAN; };
+      // One score per window (higher first), then the windows of each precursor in score order.
+      std::vector<double> score(candidates.size());
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+        score[i] = mode == "rank" ? -static_cast<double>(candidates[i].peak.peak_rank)
+                                  : preScore(candidates[i], apex_of(candidates[i].precursor), apex_tolerance_s);
+      std::vector<std::size_t> order(candidates.size());
+      std::iota(order.begin(), order.end(), 0);
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
       {
-        std::vector<std::size_t> order = rows;
-        const double survey_apex = claim_rank && 2 * pi + 1 < claim_rank->size() ? (*claim_rank)[2 * pi + 1] : NAN;
-        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+        if (candidates[a].precursor != candidates[b].precursor) return candidates[a].precursor < candidates[b].precursor;
+        return score[a] != score[b] ? score[a] > score[b] : a < b;
+      });
+      result.reserve(std::min(candidates.size(), k * 4));
+      for (std::size_t begin = 0; begin < order.size();)
+      {
+        std::size_t end = begin;
+        while (end < order.size() && candidates[order[end]].precursor == candidates[order[begin]].precursor) ++end;
+        const std::size_t top = std::min(end, begin + k);
+        result.insert(result.end(), order.begin() + begin, order.begin() + top);
+        // A survey claimant (target or decoy) also keeps its window nearest the survey apex.
+        const double apex = apex_of(candidates[order[begin]].precursor);
+        if (std::isfinite(apex) && top < end)
         {
-          const auto& x = candidates[a].peak;
-          const auto& y = candidates[b].peak;
-          const double sx = mode == "rank" ? -static_cast<double>(x.peak_rank) : preScore(candidates[a], survey_apex, apex_tolerance_s);
-          const double sy = mode == "rank" ? -static_cast<double>(y.peak_rank) : preScore(candidates[b], survey_apex, apex_tolerance_s);
-          return sx != sy ? sx > sy : a < b;
-        });
-        order.resize(std::min(k, order.size()));
-        if (claim_rank && 2 * pi + 1 < claim_rank->size() && std::isfinite(survey_apex))
-        {
-          const auto nearest = *std::min_element(rows.begin(), rows.end(), [&](std::size_t a, std::size_t b)
-          { return std::abs(candidates[a].peak.rt_apex - survey_apex) < std::abs(candidates[b].peak.rt_apex - survey_apex); });
-          if (std::find(order.begin(), order.end(), nearest) == order.end()) order.push_back(nearest);
+          std::size_t nearest = order[begin];
+          for (std::size_t j = begin; j < end; ++j)
+            if (std::abs(candidates[order[j]].peak.rt_apex - apex) < std::abs(candidates[nearest].peak.rt_apex - apex)) nearest = order[j];
+          if (std::find(order.begin() + begin, order.begin() + top, nearest) == order.begin() + top) result.push_back(nearest);
         }
-        result.insert(result.end(), order.begin(), order.end());
+        begin = end;
       }
       std::sort(result.begin(), result.end());
       return result;
@@ -1827,13 +1836,19 @@ namespace OpenMS::OpenDIA
       std::size_t survey_total = 0, survey_survived = 0;
       if (claim_rank != nullptr)
       {
+        // Target survey claimants with a kept window within anchor_apex_s of the survey apex (one pass over the kept windows).
+        std::vector<char> hit(lib.precursors.size(), 0);
+        for (const auto i : kept)
+        {
+          const auto pi = input[i].precursor;
+          if (2 * std::size_t(pi) + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * std::size_t(pi) + 1]) &&
+              std::abs(input[i].peak.rt_apex - (*claim_rank)[2 * std::size_t(pi) + 1]) <= options_.anchor_apex_s) hit[pi] = 1;
+        }
         for (std::size_t pi = 0; pi < lib.precursors.size(); ++pi)
         {
           if (lib.precursors[pi].decoy || 2 * pi + 1 >= claim_rank->size() || !std::isfinite((*claim_rank)[2 * pi + 1])) continue;
           ++survey_total;
-          for (const auto i : kept)
-            if (input[i].precursor == pi && std::abs(input[i].peak.rt_apex - (*claim_rank)[2 * pi + 1]) <= options_.anchor_apex_s)
-            { ++survey_survived; break; }
+          survey_survived += hit[pi];
         }
       }
       std::vector<RunWindow> reduced;
@@ -1841,10 +1856,11 @@ namespace OpenMS::OpenDIA
       for (const auto i : kept) reduced.push_back(std::move(result.windows[i]));
       const std::size_t before = result.windows.size();
       result.windows = std::move(reduced);
-      std::unordered_set<std::uint32_t> precursor_ids;
-      for (const auto& c : input) precursor_ids.insert(c.precursor);
+      std::vector<char> seen(lib.precursors.size(), 0);
+      std::size_t precursor_count = 0;
+      for (const auto& c : input) if (!seen[c.precursor]) seen[c.precursor] = 1, ++precursor_count;
       say("Window prune: mode=" + prune_mode + " k=" + std::to_string(prune_k) + " windows_before=" + std::to_string(before) +
-          " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursor_ids.size()) +
+          " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursor_count) +
           " survey_apex_kept=" + std::to_string(survey_total == 0 ? 0.0 : double(survey_survived) / survey_total) +
           " train_pos=" + std::to_string(train_pos) + " train_neg=" + std::to_string(train_neg));
     }
