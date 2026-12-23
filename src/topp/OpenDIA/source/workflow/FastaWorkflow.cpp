@@ -341,8 +341,6 @@ namespace OpenMS::OpenDIA
     std::vector<double> statistic;
     std::vector<std::uint64_t> tie;
     struct SurveyHit { std::size_t run; std::uint64_t id; bool decoy; double apex; double score; double q; };
-    std::vector<SurveyHit> survey_hits;
-    bool survey_hits_ready = false;
     std::string survey_key;
     if (options.prefilter_pairs > 0 || options.survey_only)
     {
@@ -383,7 +381,6 @@ namespace OpenMS::OpenDIA
       }
       else
       {
-        survey_hits_ready = true;
         AnalysisLibrary lib = AnalysisLibrary::read(paths.candidates, "", log);
         // The survey searches the survey fragments of each precursor and the side-file fragments.
         addSurveyExtraFragments(lib, paths.candidates);
@@ -545,13 +542,11 @@ namespace OpenMS::OpenDIA
               if (target_row[r][k] != SIZE_MAX && q[k] <= 0.01)
               {
                 const auto row = target_row[r][k];
-                survey_hits.push_back({r, std::stoull(std::string(lib.precursors[learn_precursor[row]].id)), false, learn_apex[row], learned_rows[row], q[k]});
                 ++nt;
               }
               if (!target_wins && decoy_row[r][k] != SIZE_MAX && q[k] <= 0.01)
               {
                 const auto row = decoy_row[r][k];
-                survey_hits.push_back({r, std::stoull(std::string(lib.precursors[learn_precursor[row]].id)), true, learn_apex[row], learned_rows[row], q[k]});
                 ++nd;
               }
             }
@@ -730,16 +725,6 @@ namespace OpenMS::OpenDIA
       final_meta, log,
       survey_panel.empty() ? std::function<bool(std::size_t)>() : std::function<bool(std::size_t)>([&](std::size_t k) { return k < survey_panel.size() && survey_panel[k]; }));
     finish(stats, final_key);
-    if (survey_hits_ready)
-    {
-      std::ofstream out(to_path(paths.library + ".survey_hits.tsv"));
-      out << "run_file\tprecursor_id\tdecoy\tapex_rt_s\tscore\tq\n";
-      out.precision(9);
-      for (const auto& h : survey_hits)
-        out << from_path(to_path(runs[h.run]).filename()) << '\t' << h.id << '\t' << h.decoy << '\t' << h.apex << '\t' << h.score << '\t' << h.q << '\n';
-      out.close();
-      if (!out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, paths.library + ".survey_hits.tsv");
-    }
     return paths;
   }
 

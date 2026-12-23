@@ -9,6 +9,7 @@
 #include <workflow/Workflow.h>
 #include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
+#include <workflow/SurveyModel.h>
 
 #include <extraction/FragmentGrid.h>
 #include <extraction/ParallelSort.h>
@@ -1290,10 +1291,7 @@ namespace OpenMS::OpenDIA
       result.log.push_back(line + memoryNote());
       if (log_) log_(result.log.back());
     };
-    auto& lib = library_;
     const auto t_run = std::chrono::steady_clock::now();
-    // Run-local spectrum cache (RunOptions::spectrum_cache_dir): written during the first read, replayed by the later
-    // passes, removed when the run ends (also on an exception).
     struct CacheScope
     {
       RunAnalysis& analysis;
@@ -1302,193 +1300,92 @@ namespace OpenMS::OpenDIA
     } cache_scope{*this, path};
     openCache_(path, say);
     const auto anchors = calibrate_(path, result, say, t_run);
-    const CalibrationRT& cal = result.calibration;
-
-    // Steps 2-6.
     result.anchors = anchors;
-    if (options_.rt_refine && options_.rt_refine_from_anchors)
+    const auto survey = this->survey(path);
+    result.calibration_json = survey.calibration_json;
+    const auto& lib = library_;
+    std::vector<std::size_t> pair_of(lib.precursors.size());
+    std::size_t pairs = 0;
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
     {
-      // Experimental: the RT refinement from the calibration anchors (targets, precursor order), one full pass only.
-      std::vector<std::pair<std::uint32_t, double>> rows;
-      for (const auto& [id, rt] : anchors)
-      {
-        const auto pi = lib.find(id);
-        if (pi == UINT32_MAX) continue;
-        const auto& p = lib.precursors[pi];
-        if (p.decoy || !p.has_library_rt || !std::isfinite(p.library_rt)) continue;
-        rows.emplace_back(pi, rt - cal.map(p.library_rt));
-      }
-      std::sort(rows.begin(), rows.end());
-      rows.erase(std::unique(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), rows.end());
-      std::vector<std::size_t> train;
-      std::vector<double> y;
-      std::vector<std::uint32_t> folds;
-      for (const auto& [pi, r] : rows)
-      {
-        train.push_back(pi);
-        y.push_back(r);
-        folds.push_back(lib.precursors[pi].rt_fold);
-      }
-      const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine (anchors)", say);
-      if (!refined.first.empty())
-      {
-        if (options_.max_peaks == 0) result.max_peaks = ANCHOR_REFINE_PEAKS;
-        say("Candidate peaks: " + std::to_string(result.max_peaks > 0 ? result.max_peaks : options_.max_peaks) +
-            " (RT refinement from anchors, no first pass)");
-        result.rt_correction = refined.first;
-        result.rt_tolerance_s = refined.second;
-        searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, nullptr, "rt_refined");
-        finishRun_(path, result, say);
-        return result;
-      }
+      pair_of[i] = lib.precursors[i].pair;
+      pairs = std::max(pairs, pair_of[i] + 1);
     }
-    if (options_.rt_refine && options_.rt_refine_from_survey)
+    std::vector<double> pair_mass(pairs, 0.0);
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+      if (!lib.precursors[i].decoy) pair_mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
+    std::vector<std::uint32_t> precursor;
+    std::vector<float> x, s1;
+    std::vector<double> apex;
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
     {
-      struct Hit { std::uint32_t pi; bool decoy; double apex; double score; };
-      std::vector<Hit> hits;
-      const std::string run_name = from_path(to_path(path).filename());
-      if (!options_.survey_hits_path.empty())
-      {
-        std::ifstream in(to_path(options_.survey_hits_path));
-        std::string line;
-        if (in)
-        {
-          std::getline(in, line); // header
-          while (std::getline(in, line))
-          {
-            std::stringstream ss(line);
-            std::string file, id, decoy, apex, score, q;
-            if (!std::getline(ss, file, '\t') || file != run_name || !std::getline(ss, id, '\t') ||
-                !std::getline(ss, decoy, '\t') || !std::getline(ss, apex, '\t') || !std::getline(ss, score, '\t') || !std::getline(ss, q, '\t')) continue;
-            try
-            {
-              const auto pi = lib.find(id);
-              if (pi == UINT32_MAX || !std::isfinite(std::stod(apex)) || !std::isfinite(std::stod(score))) continue;
-              hits.push_back({pi, decoy == "1", std::stod(apex), std::stod(score)});
-            }
-            catch (const std::exception&) { continue; }
-          }
-        }
-      }
-      std::vector<std::size_t> train;
-      std::vector<double> y;
-      std::vector<std::uint32_t> folds;
-      std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
-      std::vector<std::size_t> target_hit(lib.pairs, SIZE_MAX), decoy_hit(lib.pairs, SIZE_MAX);
-      std::size_t target_claims = 0, decoy_claims = 0;
-      for (std::size_t hi = 0; hi < hits.size(); ++hi)
-      {
-        const auto& h = hits[hi];
-        const auto& p = lib.precursors[h.pi];
-        if (!h.decoy && p.has_library_rt && std::isfinite(p.library_rt))
-        {
-          train.push_back(h.pi);
-          y.push_back(h.apex - cal.map(p.library_rt));
-          folds.push_back(p.rt_fold);
-        }
-        const auto pair = lib.precursors[h.pi].pair;
-        if (pair < lib.pairs)
-        {
-          auto& slot = h.decoy ? decoy_hit[pair] : target_hit[pair];
-          if (slot == SIZE_MAX || h.score > hits[slot].score) slot = hi;
-        }
-      }
-      for (std::size_t pair = 0; pair < lib.pairs; ++pair)
-      {
-        const auto ti = target_hit[pair], di = decoy_hit[pair];
-        const auto winner = ti == SIZE_MAX ? di : (di == SIZE_MAX ? ti : (hits[ti].score > hits[di].score ? ti : di));
-        if (winner == SIZE_MAX) continue;
-        const auto rank = 2 * static_cast<std::size_t>(hits[winner].pi);
-        claim_rank[rank] = hits[winner].score;
-        claim_rank[rank + 1] = hits[winner].apex;
-        hits[winner].decoy ? ++decoy_claims : ++target_claims;
-      }
-      if (train.size() >= options_.rt_refine_min_ids)
-      {
-        const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine (survey)", say);
-        say("Survey hits: run " + run_name + " read=" + std::to_string(hits.size()) + " train=" + std::to_string(train.size()));
-        if (!refined.first.empty())
-        {
-          say("Claim competition: survey claimants target=" + std::to_string(target_claims) + " decoy=" + std::to_string(decoy_claims));
-          if (options_.max_peaks == 0)
-          {
-            result.max_peaks = SURVEY_REFINE_PEAKS;
-            say("Candidate peaks: " + std::to_string(SURVEY_REFINE_PEAKS) + " (RT refinement from survey)");
-          }
-          result.rt_correction = refined.first;
-          result.rt_tolerance_s = refined.second;
-          searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
-          finishRun_(path, result, say);
-          return result;
-        }
-      }
-      say("WARNING: RT refinement from survey unavailable or insufficient for " + run_name + ", falling back to the normal path");
+      const auto* second = survey.secondPeak(i);
+      if (!second || survey.best[i].precursor == UINT32_MAX) continue;
+      const auto features = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), survey.best[i], *second,
+                                                        survey.rt_tolerance_s, pair_mass[pair_of[i]]);
+      precursor.push_back(static_cast<std::uint32_t>(i));
+      x.insert(x.end(), features.begin(), features.end());
+      s1.push_back(static_cast<float>(survey.best[i].coelution));
+      apex.push_back(second->rt_apex);
     }
-    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
-    result.rt_correction.clear();
-    result.rt_tolerance_s = cal.tolerance_s;
-    // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
-    // (adaptiveMaxPeaks), at most the 90th percentile of the peaks their RT windows held.
-    std::vector<std::uint32_t> best(lib.precursors.size(), UINT32_MAX);
-    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
+    std::vector<double> row_score;
+    const auto stat = SurveyModel::learnedSurvey(lib, pair_of, pairs, precursor, x, s1, say, &row_score);
+    std::vector<double> target(pairs, 0.0), decoy(pairs, 0.0);
+    std::vector<std::size_t> target_row(pairs, SIZE_MAX), decoy_row(pairs, SIZE_MAX);
+    for (std::size_t r = 0; r < precursor.size(); ++r)
     {
-      const auto& w = result.windows[i];
-      auto& b = best[w.precursor];
-      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
+      const auto pi = precursor[r];
+      auto& values = lib.precursors[pi].decoy ? decoy : target;
+      auto& rows = lib.precursors[pi].decoy ? decoy_row : target_row;
+      if (row_score[r] >= values[pair_of[pi]]) values[pair_of[pi]] = row_score[r], rows[pair_of[pi]] = r;
     }
+    const auto q = SurveyModel::pairQ(target, decoy);
     std::vector<std::size_t> train;
     std::vector<double> y;
     std::vector<std::uint32_t> folds;
-    for (std::uint32_t pi = 0; pi < lib.precursors.size(); ++pi)
+    std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
+    std::size_t hits = 0;
+    for (std::size_t k = 0; k < pairs; ++k)
     {
-      const auto& p = lib.precursors[pi];
-      if (p.decoy || !p.has_library_rt || best[pi] == UINT32_MAX || !(result.windows[best[pi]].q_value <= 0.01)) continue;
-      train.push_back(pi);
-      y.push_back(result.windows[best[pi]].peak.rt_apex - cal.map(p.library_rt));
-      folds.push_back(p.rt_fold);
-    }
-    if (options_.max_peaks == 0)
-    {
-      std::vector<std::size_t> counts(AUTO_INITIAL_PEAKS, 0), found;
-      for (const auto pi : train)
+      const auto tr = target_row[k], dr = decoy_row[k];
+      const bool target_wins = tr != SIZE_MAX && (dr == SIZE_MAX || target[k] > decoy[k]);
+      const auto row = target_wins ? tr : dr;
+      if (row == SIZE_MAX || q[k] > 0.01) continue;
+      const auto pi = precursor[row];
+      claim_rank[2 * pi] = row_score[row];
+      claim_rank[2 * pi + 1] = apex[row];
+      if (!lib.precursors[pi].decoy && lib.precursors[pi].has_library_rt && std::isfinite(lib.precursors[pi].library_rt))
       {
-        const auto& peak = result.windows[best[pi]].peak;
-        const auto rank = static_cast<std::size_t>(peak.peak_rank);
-        if (rank < counts.size()) ++counts[rank];
-        found.push_back(static_cast<std::size_t>(peak.peaks_in_window));
+        train.push_back(pi);
+        y.push_back(apex[row] - result.calibration.map(lib.precursors[pi].library_rt));
+        folds.push_back(lib.precursors[pi].rt_fold);
       }
-      std::size_t cap = AUTO_INITIAL_PEAKS;
-      if (!found.empty())
+      ++hits;
+    }
+    say("Run survey hits: " + std::to_string(hits) + ", training IDs=" + std::to_string(train.size()));
+    result.rt_tolerance_s = result.calibration.tolerance_s;
+    if (options_.rt_refine && train.size() >= options_.rt_refine_min_ids)
+    {
+      const auto refined = refineRT_(train, y, folds, result.calibration.tolerance_s, "RT refine (run survey)", say);
+      if (!refined.first.empty())
       {
-        const auto p90 = found.begin() + static_cast<std::ptrdiff_t>(found.size() * 9 / 10);
-        std::nth_element(found.begin(), p90, found.end());
-        cap = *p90;
+        result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
+        say("Candidate peaks: " + std::to_string(result.max_peaks) + " (run survey RT refinement)");
+        result.rt_correction = refined.first;
+        result.rt_tolerance_s = refined.second;
+        searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
       }
-      result.max_peaks = adaptiveMaxPeaks(counts, AUTO_INITIAL_PEAKS, 0.01, cap);
-      say("Candidate peaks: automatic, " + std::to_string(AUTO_INITIAL_PEAKS) + " in the first pass, " + std::to_string(result.max_peaks) +
-          " after it (" + std::to_string(train.size()) + " first-pass IDs, at most " + std::to_string(cap) + ")");
+      else
+      {
+        say("RT refinement is not available. Search with the calibration RT map.");
+        searchAndScore_(path, result, anchors, {}, result.calibration.tolerance_s, say, t_run, nullptr, "calibrated");
+      }
     }
-    if (!options_.rt_refine)
+    else
     {
-      finishRun_(path, result, say);
-      return result;
+      say("RT refinement is not available. Search with the calibration RT map.");
+      searchAndScore_(path, result, anchors, {}, result.calibration.tolerance_s, say, t_run, nullptr, "calibrated");
     }
-    // Per-run ridge RT correction from the first pass's own q <= 0.01 target IDs, then a
-    // second search, extraction and scoring pass with corrected RTs and a narrower RT window.
-    const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
-    if (refined.first.empty())
-    {
-      finishRun_(path, result, say);
-      return result;
-    }
-    // Release the first pass before the second.
-    const std::vector<double> claim_rank = claimRanks_(result, say);
-    std::vector<RunWindow>().swap(result.windows);
-    std::vector<float>().swap(result.features);
-    result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
-    result.rt_correction = refined.first;
-    result.rt_tolerance_s = refined.second;
     finishRun_(path, result, say);
     return result;
   }

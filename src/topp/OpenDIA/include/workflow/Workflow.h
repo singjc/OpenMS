@@ -159,8 +159,7 @@ namespace OpenMS::OpenDIA
     /// Calibrate on the spectrum-search panel from the start (the library panel is the fallback, once), if the search
     /// pool has more pairs than the panel takes.
     bool panel_search_first = false;
-    /// Candidate peaks per precursor (best co-elution first). 0 = automatic: AUTO_INITIAL_PEAKS in the survey and the
-    /// first pass, then adaptiveMaxPeaks() of the first pass for the later passes.
+    /// Candidate peaks per precursor. 0 = automatic: AUTO_INITIAL_PEAKS in the survey and SURVEY_REFINE_PEAKS after RT refinement.
     std::size_t max_peaks = 0;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
@@ -184,13 +183,6 @@ namespace OpenMS::OpenDIA
     /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
-    /// Fit the RT refinement on the calibration anchors and skip the first full pass (one search/extract/score pass
-    /// with corrected RTs instead of two).
-    bool rt_refine_from_anchors = false;
-    /// Use persisted FASTA survey hits to fit RT refinement and claim competition, skipping the initial full pass.
-    bool rt_refine_from_survey = false;
-    /// Extra artifact written by the FASTA library survey, if available.
-    std::string survey_hits_path;
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;
@@ -246,12 +238,9 @@ namespace OpenMS::OpenDIA
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
   inline constexpr double TRANSFER_Q = 0.01;
 
-  /// Candidate peaks per precursor of the survey and the first pass with RunOptions::max_peaks = 0.
+  /// Candidate peaks per precursor of the survey with RunOptions::max_peaks = 0.
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
-  /// Candidate peaks of the passes after an anchor-trained RT refinement (no first pass gives adaptiveMaxPeaks).
-  inline constexpr std::size_t ANCHOR_REFINE_PEAKS = 24;
-  /// Candidate peaks of the passes after a survey-trained RT refinement (-calibration:rt_refine_from_survey).
-  /// 28 keeps the RT-refined IDs within 1% of the adaptive count on PXD046444 and PXD028735; 16 lost 1.5-2.4%.
+  /// Candidate peaks of the RT-refined pass with RunOptions::max_peaks = 0.
   inline constexpr std::size_t SURVEY_REFINE_PEAKS = 28;
 
   /**

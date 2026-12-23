@@ -393,8 +393,6 @@ protected:
     setValidStrings_("calibration:cross_run_population", {"all", "confident", "transferred"});
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
-    registerFlag_("calibration:rt_refine_from_anchors", "Advanced, experimental: fit the RT refinement on the calibration anchors instead of the IDs of a first full pass, and skip that pass (with -extraction:max_peaks 0, the later passes keep 24 candidate peaks)", true);
-    registerFlag_("calibration:rt_refine_from_survey", "Advanced, experimental: use persisted FASTA survey hits for RT refinement and claim competition instead of an initial full pass (falls back if unavailable or insufficient)", true);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
@@ -654,13 +652,6 @@ protected:
       }
     }
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
-    options.rt_refine_from_anchors = getFlag_("calibration:rt_refine_from_anchors");
-    options.rt_refine_from_survey = getFlag_("calibration:rt_refine_from_survey");
-    if (options.rt_refine_from_anchors && options.rt_refine_from_survey)
-    {
-      writeLogError_("-calibration:rt_refine_from_anchors and -calibration:rt_refine_from_survey are mutually exclusive.");
-      return ILLEGAL_PARAMETERS;
-    }
     options.cross_run_rt = !getFlag_("calibration:no_cross_run_rt");
     options.cross_run_population = getStringOption_("calibration:cross_run_population");
     options.calibration.panel_targets = 40000;
@@ -783,7 +774,6 @@ protected:
       scoring_path = paths.library;
       fasta_options = fo;
       fasta_paths = paths;
-      options.survey_hits_path = paths.library + ".survey_hits.tsv";
     }
     if (getStringOption_("library:decoys") == "predict")
     {
