@@ -235,6 +235,10 @@ namespace OpenMS::OpenDIA
   /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
   inline constexpr double TRANSFER_Q = 0.01;
+  /// Run survey: pair winners up to this q are the claimants of the claim competition in the RT-refined pass. The RT
+  /// refinement trains only on the winners at q <= 0.01. A survey finds fewer IDs than a full pass: at 100-250 pg the
+  /// claimants at q <= 0.01 alone lost 2.6% of the precursors (PXD046357, PXD049412).
+  inline constexpr double SURVEY_CLAIM_Q = 0.2;
 
   /// Candidate peaks per precursor of the survey with RunOptions::max_peaks = 0.
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;

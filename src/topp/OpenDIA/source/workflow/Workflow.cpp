@@ -1368,10 +1368,11 @@ namespace OpenMS::OpenDIA
       const auto tr = target_row[k], dr = decoy_row[k];
       const bool target_wins = tr != SIZE_MAX && (dr == SIZE_MAX || target[k] > decoy[k]);
       const auto row = target_wins ? tr : dr;
-      if (row == SIZE_MAX || q[k] > 0.01) continue;
+      if (row == SIZE_MAX || q[k] > SURVEY_CLAIM_Q) continue;
       const auto pi = precursor[row];
       claim_rank[2 * pi] = row_score[row];
       claim_rank[2 * pi + 1] = apex[row];
+      if (q[k] > 0.01) continue;
       if (!lib.precursors[pi].decoy && lib.precursors[pi].has_library_rt && std::isfinite(lib.precursors[pi].library_rt))
       {
         train.push_back(pi);
