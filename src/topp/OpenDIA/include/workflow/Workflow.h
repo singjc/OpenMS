@@ -186,10 +186,8 @@ namespace OpenMS::OpenDIA
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;
-    /// Population of the cross-run pass: "all" searches, extracts and scores every library precursor again; "confident"
-    /// only the transferred pairs, the pairs confident (run q <= 0.01) in the earlier pass and the anchors with their
-    /// decoys; "transferred" only the transferred pairs and the anchors with their decoys.
-    std::string cross_run_population = "all";
+    /// Population of the cross-run pass. Only confident precursors are searched again.
+    std::string cross_run_population = "confident";
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
     /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
