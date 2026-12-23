@@ -1367,30 +1367,20 @@ namespace OpenMS::OpenDIA
     say("Run survey: stage1_precursors=" + std::to_string(stage1_precursors) + " stage2_rows=" + std::to_string(precursor.size()) +
         " stage2_pairs=" + std::to_string(pairs) + " hits_target=" + std::to_string(target_hits) + " hits_decoy=" + std::to_string(decoy_hits) +
         " training_ids=" + std::to_string(train.size()) + " survey_seconds=" + std::to_string(survey_seconds));
-    result.rt_tolerance_s = result.calibration.tolerance_s;
+    // One full search. The survey hits give the RT refinement (if there are sufficient hits) and the claim competition.
+    std::pair<std::vector<double>, double> refined{{}, result.calibration.tolerance_s};
     if (options_.rt_refine && train.size() >= options_.rt_refine_min_ids)
+      refined = refineRT_(train, y, folds, result.calibration.tolerance_s, "RT refine (run survey)", say);
+    if (refined.first.empty())
     {
-      const auto refined = refineRT_(train, y, folds, result.calibration.tolerance_s, "RT refine (run survey)", say);
-      if (!refined.first.empty())
-      {
-        result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
-        say("Candidate peaks: " + std::to_string(result.max_peaks) + " (run survey RT refinement)");
-        result.rt_correction = refined.first;
-        result.rt_tolerance_s = refined.second;
-        searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
-      }
-      else
-      {
-        result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
-        say("Candidate peaks: " + std::to_string(result.max_peaks) + " (calibrated RT map)");
-        searchAndScore_(path, result, anchors, {}, result.calibration.tolerance_s, say, t_run, &claim_rank, "calibrated");
-      }
-    }
-    else
-    {
+      refined.second = result.calibration.tolerance_s;
       say("RT refinement is not available. Search with the calibration RT map.");
-      searchAndScore_(path, result, anchors, {}, result.calibration.tolerance_s, say, t_run, nullptr, "calibrated");
     }
+    result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
+    say("Candidate peaks: " + std::to_string(result.max_peaks));
+    result.rt_correction = refined.first;
+    result.rt_tolerance_s = refined.second;
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, refined.first.empty() ? "calibrated" : "rt_refined");
     finishRun_(path, result, say);
     return result;
   }
