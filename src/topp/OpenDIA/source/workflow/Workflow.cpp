@@ -1363,15 +1363,19 @@ namespace OpenMS::OpenDIA
     std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
     std::size_t target_hits = 0, decoy_hits = 0;
     const std::size_t stage1_precursors = std::count_if(survey.best.begin(), survey.best.end(), [](const auto& peak) { return peak.precursor != UINT32_MAX; });
+    // EXPERIMENT: claimants up to OPENDIA_EXP_CLAIM_Q (default 0.01); hits and RT training stay at q <= 0.01.
+    const double claim_q = std::getenv("OPENDIA_EXP_CLAIM_Q") ? std::atof(std::getenv("OPENDIA_EXP_CLAIM_Q")) : 0.01;
+    say("Run survey: claimants at q <= " + std::to_string(claim_q));
     for (std::size_t k = 0; k < pairs; ++k)
     {
       const auto tr = target_row[k], dr = decoy_row[k];
       const bool target_wins = tr != SIZE_MAX && (dr == SIZE_MAX || target[k] > decoy[k]);
       const auto row = target_wins ? tr : dr;
-      if (row == SIZE_MAX || q[k] > 0.01) continue;
+      if (row == SIZE_MAX || q[k] > claim_q) continue;
       const auto pi = precursor[row];
       claim_rank[2 * pi] = row_score[row];
       claim_rank[2 * pi + 1] = apex[row];
+      if (q[k] > 0.01) continue;
       if (!lib.precursors[pi].decoy && lib.precursors[pi].has_library_rt && std::isfinite(lib.precursors[pi].library_rt))
       {
         train.push_back(pi);
