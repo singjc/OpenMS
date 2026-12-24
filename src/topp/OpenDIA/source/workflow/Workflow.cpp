@@ -1907,6 +1907,12 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_PRUNE_KMIN");
       return value && *value ? static_cast<std::size_t>(std::strtoull(value, nullptr, 10)) : std::size_t{4};
     }();
+    // Experiment: OPENDIA_EXP_PRUNE_PROTECT=0 removes the survey-apex window guarantee (fit mode only, which has no survey term).
+    static const bool prune_protect = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_PRUNE_PROTECT");
+      return !(value && std::string(value) == "0");
+    }();
     if (prune_k > 0 && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
@@ -1927,13 +1933,14 @@ namespace OpenMS::OpenDIA
       }
       std::optional<std::array<double, 7>> fitted;
       if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
-      const auto kept = WindowPrune::keep(input, prune_k, prune_mode, claim_rank, rt_tolerance_s, fitted, prune_margin, prune_k_min);
+      const auto kept = WindowPrune::keep(input, prune_k, prune_mode, prune_protect || prune_mode != "fit" ? claim_rank : nullptr,
+                                          rt_tolerance_s, fitted, prune_margin, prune_k_min);
       if (prune_mode == "fit")
       {
         std::string text;
         if (fitted) for (const double x : *fitted) text += (text.empty() ? "" : ",") + std::to_string(x);
         say("Window prune fit: " + (fitted ? "weights=" + text : std::string("too few rows, fixed weights")) +
-            " margin=" + std::to_string(prune_margin) + " k_min=" + std::to_string(prune_k_min));
+            " margin=" + std::to_string(prune_margin) + " k_min=" + std::to_string(prune_k_min) + " protect=" + (prune_protect ? "1" : "0"));
       }
       std::size_t survey_total = 0, survey_survived = 0;
       if (claim_rank != nullptr)
