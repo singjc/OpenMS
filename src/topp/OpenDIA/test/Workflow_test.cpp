@@ -1119,6 +1119,32 @@ void windowPruneTests()
           "window prune keeps the nearest survey apex for target and decoy");
   const auto off = WindowPrune::keep(c, 0, "model", &claim, 5.0);
   require(off.size() == c.size(), "window prune K zero is unchanged");
+  // Margin rule: one precursor, scores 0, -1, ..., -5 (rank mode). A small margin keeps only k_min windows.
+  std::vector<WindowPrune::Candidate> m(6);
+  for (std::size_t i = 0; i < m.size(); ++i) m[i].peak.peak_rank = static_cast<std::uint16_t>(i);
+  require(WindowPrune::keep(m, 6, "rank", nullptr, 5.0).size() == 6, "no margin keeps K windows");
+  require(WindowPrune::keep(m, 6, "rank", nullptr, 5.0, std::nullopt, 0.01, 2).size() == 2, "small margin keeps k_min windows");
+  require(WindowPrune::keep(m, 6, "rank", nullptr, 5.0, std::nullopt, 0.6, 1).size() == 2, "margin keeps windows near the best");
+  // Fit: right peaks (near the survey apex) have high coelution, other peaks of the same targets low coelution.
+  std::vector<WindowPrune::Candidate> f;
+  std::vector<double> apex;
+  for (std::uint32_t p = 0; p < 200; ++p)
+  {
+    apex.push_back(1.0);
+    apex.push_back(100.0);
+    for (int j = 0; j < 3; ++j)
+    {
+      WindowPrune::Candidate x;
+      x.precursor = p;
+      x.peak.rt_apex = j == 0 ? 100.5 : 100.0 + 20.0 * j;
+      x.peak.coelution = (j == 0 ? 0.9 : 0.3) + 0.001 * (p % 7) + 0.01 * j;
+      x.peak.transition_support = 3 + (p + j) % 3;
+      f.push_back(x);
+    }
+  }
+  std::size_t pos = 0, neg = 0;
+  const auto w = WindowPrune::fit(f, &apex, 5.0, pos, neg);
+  require(w && pos == 200 && neg == 400 && (*w)[0] > 0.0, "fit learns that coelution marks the right peak");
 }
 
 int main(int argc, char** argv)

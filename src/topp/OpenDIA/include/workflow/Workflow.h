@@ -19,6 +19,8 @@
 #include <workflow/RunDataError.h>
 
 #include <array>
+#include <limits>
+#include <optional>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -42,8 +44,14 @@ namespace OpenMS::OpenDIA
       bool decoy = false;
     };
 
+    /// Per-run LDA weights for the pre-score (right peak at the survey apex vs other peaks of the same hits).
+    std::optional<std::array<double, 7>> fit(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank,
+                                             double rt_tolerance_s, std::size_t& positives, std::size_t& negatives);
+
     std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
-                                  const std::vector<double>* claim_rank, double apex_tolerance_s);
+                                  const std::vector<double>* claim_rank, double apex_tolerance_s,
+                                  const std::optional<std::array<double, 7>>& weights = std::nullopt,
+                                  double margin = std::numeric_limits<double>::infinity(), std::size_t k_min = 4);
   }
 
   /**

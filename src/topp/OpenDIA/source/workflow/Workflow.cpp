@@ -64,21 +64,88 @@ namespace OpenMS::OpenDIA
   {
     namespace
     {
-      double preScore(const Candidate& c, double survey_apex, double rt_tolerance_s)
+      constexpr std::size_t N_FEATURES = 7;
+
+      // Search-only window features. All are the same for target and decoy windows.
+      std::array<double, N_FEATURES> features(const Candidate& c, double rt_tolerance_s)
       {
         const auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
-        const double rt = rt_tolerance_s > 0.0 ? std::abs(c.peak.apex_rt_error_seconds) / rt_tolerance_s : 0.0;
-        const double survey = std::isfinite(survey_apex) && rt_tolerance_s > 0.0
-                                ? std::abs(c.peak.rt_apex - survey_apex) / rt_tolerance_s : 0.0;
-        return 2.0 * finite(c.peak.coelution) + 0.25 * finite(c.peak.transition_support) +
-               0.15 * std::log1p(finite(c.peak.matched_scans)) + 0.10 * std::log1p(std::max(0.0, finite(c.peak.area))) +
-               0.10 * std::log1p(std::max(0.0, finite(c.peak.apex_intensity))) + 0.05 * std::log1p(c.peak.peaks_in_window) -
-               0.5 * rt - 0.75 * survey;
+        const double rt = rt_tolerance_s > 0.0 ? std::abs(finite(c.peak.apex_rt_error_seconds)) / rt_tolerance_s : 0.0;
+        return {finite(c.peak.coelution), finite(c.peak.transition_support), std::log1p(std::max(0.0, finite(c.peak.matched_scans))),
+                std::log1p(std::max(0.0, finite(c.peak.area))), std::log1p(std::max(0.0, finite(c.peak.apex_intensity))),
+                std::log1p(static_cast<double>(c.peak.peaks_in_window)), rt};
+      }
+
+      constexpr std::array<double, N_FEATURES> FIXED_WEIGHTS {2.0, 0.25, 0.15, 0.10, 0.10, 0.05, -0.5};
+
+      double preScore(const Candidate& c, double survey_apex, double rt_tolerance_s, const std::array<double, N_FEATURES>& w,
+                      double survey_weight)
+      {
+        const auto f = features(c, rt_tolerance_s);
+        double score = 0.0;
+        for (std::size_t i = 0; i < N_FEATURES; ++i) score += w[i] * f[i];
+        const double survey = std::isfinite(survey_apex) && rt_tolerance_s > 0.0 ? std::abs(c.peak.rt_apex - survey_apex) / rt_tolerance_s : 0.0;
+        return score - survey_weight * survey;
       }
     }
 
+    std::optional<std::array<double, 7>> fit(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank,
+                                             double rt_tolerance_s, std::size_t& positives, std::size_t& negatives)
+    {
+      // LDA inside the precursors of confident target survey hits: the window at the survey apex (<= 3 s) is the right
+      // peak, windows more than 10 s away are wrong peaks of the same precursor. The decoy class is not a label here.
+      positives = negatives = 0;
+      if (claim_rank == nullptr) return std::nullopt;
+      std::array<double, N_FEATURES> mp {}, mn {};
+      std::vector<std::array<double, N_FEATURES>> pos, neg;
+      for (const auto& c : candidates)
+      {
+        if (c.decoy || 2 * std::size_t(c.precursor) + 1 >= claim_rank->size()) continue;
+        const double apex = (*claim_rank)[2 * std::size_t(c.precursor) + 1];
+        if (!std::isfinite(apex)) continue;
+        const double d = std::abs(c.peak.rt_apex - apex);
+        if (d <= 3.0) pos.push_back(features(c, rt_tolerance_s));
+        else if (d > 10.0) neg.push_back(features(c, rt_tolerance_s));
+      }
+      positives = pos.size();
+      negatives = neg.size();
+      if (pos.size() < 50 || neg.size() < 50) return std::nullopt;
+      for (const auto& f : pos) for (std::size_t i = 0; i < N_FEATURES; ++i) mp[i] += f[i] / pos.size();
+      for (const auto& f : neg) for (std::size_t i = 0; i < N_FEATURES; ++i) mn[i] += f[i] / neg.size();
+      double a[N_FEATURES][N_FEATURES + 1] {};
+      const auto add = [&](const auto& rows, const auto& mean)
+      {
+        for (const auto& f : rows)
+          for (std::size_t i = 0; i < N_FEATURES; ++i)
+            for (std::size_t j = 0; j < N_FEATURES; ++j) a[i][j] += (f[i] - mean[i]) * (f[j] - mean[j]) / double(pos.size() + neg.size());
+      };
+      add(pos, mp);
+      add(neg, mn);
+      double trace = 0.0;
+      for (std::size_t i = 0; i < N_FEATURES; ++i) trace += a[i][i];
+      for (std::size_t i = 0; i < N_FEATURES; ++i) a[i][i] += 1e-3 * trace / N_FEATURES + 1e-12, a[i][N_FEATURES] = mp[i] - mn[i];
+      // Gauss-Jordan with partial pivoting on the small ridge system.
+      for (std::size_t col = 0; col < N_FEATURES; ++col)
+      {
+        std::size_t pivot = col;
+        for (std::size_t r = col + 1; r < N_FEATURES; ++r) if (std::abs(a[r][col]) > std::abs(a[pivot][col])) pivot = r;
+        if (std::abs(a[pivot][col]) < 1e-15) return std::nullopt;
+        for (std::size_t j = 0; j <= N_FEATURES; ++j) std::swap(a[col][j], a[pivot][j]);
+        for (std::size_t r = 0; r < N_FEATURES; ++r)
+        {
+          if (r == col) continue;
+          const double factor = a[r][col] / a[col][col];
+          for (std::size_t j = col; j <= N_FEATURES; ++j) a[r][j] -= factor * a[col][j];
+        }
+      }
+      std::array<double, 7> w {};
+      for (std::size_t i = 0; i < N_FEATURES; ++i) w[i] = a[i][N_FEATURES] / a[i][i];
+      return w;
+    }
+
     std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
-                                  const std::vector<double>* claim_rank, double apex_tolerance_s)
+                                  const std::vector<double>* claim_rank, double apex_tolerance_s,
+                                  const std::optional<std::array<double, 7>>& weights, double margin, std::size_t k_min)
     {
       std::vector<std::size_t> result;
       if (k == 0 || candidates.empty())
@@ -91,9 +158,21 @@ namespace OpenMS::OpenDIA
       { return claim_rank && 2 * std::size_t(pi) + 1 < claim_rank->size() ? (*claim_rank)[2 * std::size_t(pi) + 1] : NAN; };
       // One score per window (higher first), then the windows of each precursor in score order.
       std::vector<double> score(candidates.size());
+      const auto& w = weights ? *weights : FIXED_WEIGHTS;
+      // A fitted score has no survey term: the window nearest the survey apex is kept anyway.
+      const double survey_weight = weights ? 0.0 : 0.75;
       for (std::size_t i = 0; i < candidates.size(); ++i)
         score[i] = mode == "rank" ? -static_cast<double>(candidates[i].peak.peak_rank)
-                                  : preScore(candidates[i], apex_of(candidates[i].precursor), apex_tolerance_s);
+                                  : preScore(candidates[i], apex_of(candidates[i].precursor), apex_tolerance_s, w, survey_weight);
+      // The margin is in units of the score standard deviation of this pass.
+      double margin_abs = std::numeric_limits<double>::infinity();
+      if (std::isfinite(margin))
+      {
+        double sum = 0.0, sum2 = 0.0;
+        for (const double x : score) sum += x, sum2 += x * x;
+        const double mean = sum / score.size();
+        margin_abs = margin * std::sqrt(std::max(0.0, sum2 / score.size() - mean * mean));
+      }
       std::vector<std::size_t> order(candidates.size());
       std::iota(order.begin(), order.end(), 0);
       std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
@@ -106,7 +185,11 @@ namespace OpenMS::OpenDIA
       {
         std::size_t end = begin;
         while (end < order.size() && candidates[order[end]].precursor == candidates[order[begin]].precursor) ++end;
-        const std::size_t top = std::min(end, begin + k);
+        std::size_t top = std::min(end, begin + k);
+        // Margin rule: after the first k_min windows, keep only windows close to the best score of the precursor.
+        if (std::isfinite(margin_abs))
+          for (std::size_t j = begin + std::min(k_min, k); j < top; ++j)
+            if (score[order[j]] < score[order[begin]] - margin_abs) { top = j; break; }
         result.insert(result.end(), order.begin() + begin, order.begin() + top);
         // A survey claimant (target or decoy) also keeps its window nearest the survey apex.
         const double apex = apex_of(candidates[order[begin]].precursor);
@@ -1814,6 +1897,16 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_PRUNE_MODE");
       return value && *value ? std::string(value) : std::string("model");
     }();
+    static const double prune_margin = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_PRUNE_MARGIN");
+      return value && *value ? std::strtod(value, nullptr) : std::numeric_limits<double>::infinity();
+    }();
+    static const std::size_t prune_k_min = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_PRUNE_KMIN");
+      return value && *value ? static_cast<std::size_t>(std::strtoull(value, nullptr, 10)) : std::size_t{4};
+    }();
     if (prune_k > 0 && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
@@ -1832,7 +1925,16 @@ namespace OpenMS::OpenDIA
           if (d <= 3.0) lib.precursors[c.precursor].decoy ? ++train_neg : ++train_pos;
         }
       }
-      const auto kept = WindowPrune::keep(input, prune_k, prune_mode, claim_rank, rt_tolerance_s);
+      std::optional<std::array<double, 7>> fitted;
+      if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
+      const auto kept = WindowPrune::keep(input, prune_k, prune_mode, claim_rank, rt_tolerance_s, fitted, prune_margin, prune_k_min);
+      if (prune_mode == "fit")
+      {
+        std::string text;
+        if (fitted) for (const double x : *fitted) text += (text.empty() ? "" : ",") + std::to_string(x);
+        say("Window prune fit: " + (fitted ? "weights=" + text : std::string("too few rows, fixed weights")) +
+            " margin=" + std::to_string(prune_margin) + " k_min=" + std::to_string(prune_k_min));
+      }
       std::size_t survey_total = 0, survey_survived = 0;
       if (claim_rank != nullptr)
       {
