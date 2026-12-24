@@ -111,7 +111,9 @@ q-value. It does not use the target or decoy status. Thus targets and decoys com
 paired target-decoy competition stays valid.
 
 Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
-predicted like the targets.
+predicted like the targets, matching each precursor charge's fragment-charge cap from the library's annotated detecting target `b`/`y` transitions
+of supported charge (allowing a fragment charge present in at least 1% of those transitions for that precursor charge, falling back to
+`max(1, min(2, z - 1))` when unannotated).
 
 **FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
@@ -252,9 +254,13 @@ filter reports and quantities, not the underlying candidate evidence.
 
 - Peptide quantities additionally require peptide cuts. A peptide is a **canonical modified sequence**, summed across
   accepted charge states. Different modifications remain separate analytes, consistent with PQP peptide identities.
-- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Only
-  modified peptides mapping to exactly one supplied protein accession contribute protein scores and areas. The
-  `protein_groups` files contain inferred indistinguishable groups. Shared peptide families use a deterministic razor assignment.
+- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Every
+  modified peptide with a supplied accession contributes to exactly one protein group, its razor group. The protein
+  score is the sum of the positive peptide log-odds log10((1 - PEP) / PEP) of the group: a peptide counts when its run
+  PEP is below 0.5. A group without such a peptide has the largest peptide log-odds (a peptide without a PEP counts
+  as PEP = 1). Equal scores are ordered by the best precursor score of the group in the run, kept below the next
+  larger protein score of the run.
+  The `protein_groups` files contain inferred indistinguishable groups. Shared peptide families use a deterministic razor assignment.
 - Peptide and protein inference is OpenDIA's own `EntityInference` (`source/results/EntityInference.cpp`), the
   method of PyProphet and Rosenberger et al. (2017), DOI `10.1038/nmeth.4398`, with PyProphet's default settings.
   It uses only OpenMS's general `MultipleTesting` statistics, no OpenSWATH code. Best entity scores are selected
@@ -372,8 +378,9 @@ Run `ctest -R 'OpenDIA'` to include the TOPP INI/CTD checks as well as the core 
   `OpenDIAPeakMapExport_test` round-trips real sampled points through the native XIPM reader.
   `OpenDIAAnnotations_test` checks optional PQP/Parquet gene metadata.
 - **`OpenDIAPreparation_test`:** sequence and annotation eligibility against the legacy decoy generator.
-  With ONNX, **`OpenDIAPreparation_prediction_test`** also compares real-model assay predictions and fresh generated
-  PQP bytes against the legacy preparation path. Legacy dependencies occur only in these test oracles.
+  With ONNX, **`OpenDIAPreparation_prediction_test`** also checks real-model assay predictions, field-by-field
+  parity with the legacy preparation path outside charge-2 decoys, and the per-precursor-charge fragment-charge cap
+  on both `1+`-only and mixed `1+`/`2+` charge-2 target libraries. Legacy dependencies occur only in these test oracles.
 - **`OpenDIAFastaLibrary_test`:** the shared pseudo-reverse rule (also through `decoySequences`), ion ladders against
   `AASequence`, the survey and predicted fragment rules, candidate pairs, proteins and modifications from a small
   FASTA, the calibration panel stride, pair selection and the streaming Parquet writer. With ONNX, the survey and final
