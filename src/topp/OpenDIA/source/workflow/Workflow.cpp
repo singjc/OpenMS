@@ -1913,6 +1913,12 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_PRUNE_PROTECT");
       return !(value && std::string(value) == "0");
     }();
+    // Experiment: OPENDIA_EXP_NO_PLAIN_INTERFERENCE=1 sets the plain interference features (i_*) to 0 for every window.
+    static const bool no_plain_interference = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_NO_PLAIN_INTERFERENCE");
+      return value && std::string(value) == "1";
+    }();
     if (prune_k > 0 && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
@@ -2480,7 +2486,8 @@ namespace OpenMS::OpenDIA
         for (float v : grid_evidence[i]) f[o++] = v;
         const auto& p = lib.precursors[w.precursor];
         for (float v : FragmentGrid::deficit(core_areas[i], p.scoring_library, p.scoring_in_search, noise)) f[o++] = v;
-        for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k) f[o++] = interference[i * InterferenceResolver::FEATURES + k];
+        for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
+          f[o++] = no_plain_interference ? 0.0f : interference[i * InterferenceResolver::FEATURES + k];
         for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) f[o++] = evidence_block[i * EVIDENCE_FEATURES + k];
         for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) f[o++] = mf_block[i * MATCHED_FILTER_FEATURES + k];
         if (claims_on)
