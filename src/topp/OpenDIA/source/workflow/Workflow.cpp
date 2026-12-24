@@ -143,6 +143,149 @@ namespace OpenMS::OpenDIA
       return w;
     }
 
+    FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s)
+    {
+      // Labels from the run survey only, no tuned distances: a window of a survey claimant (target) is a right peak
+      // when the survey apex is inside the window boundaries, a wrong peak otherwise. The decoy class is not a label.
+      FreeFit out;
+      if (claim_rank == nullptr) return out;
+      const auto apex_of = [&](std::uint32_t pi)
+      { return 2 * std::size_t(pi) + 1 < claim_rank->size() ? (*claim_rank)[2 * std::size_t(pi) + 1] : NAN; };
+      std::vector<std::array<double, N_FEATURES>> pos, neg;
+      for (const auto& c : candidates)
+      {
+        if (c.decoy) continue;
+        const double apex = apex_of(c.precursor);
+        if (!std::isfinite(apex)) continue;
+        (apex >= c.peak.rt_start && apex <= c.peak.rt_end ? pos : neg).push_back(features(c, rt_tolerance_s));
+      }
+      out.positives = pos.size();
+      out.negatives = neg.size();
+      if (pos.size() < 2 || neg.size() < 2) return out;
+      // Standardize each feature by its pooled standard deviation, so the shrinkage target (a multiple of I) does not
+      // depend on the feature units.
+      const double n = double(pos.size() + neg.size());
+      std::array<double, N_FEATURES> mp {}, mn {}, sd {};
+      for (const auto& f : pos) for (std::size_t i = 0; i < N_FEATURES; ++i) mp[i] += f[i] / pos.size();
+      for (const auto& f : neg) for (std::size_t i = 0; i < N_FEATURES; ++i) mn[i] += f[i] / neg.size();
+      const auto centered = [&](const std::array<double, N_FEATURES>& f, const std::array<double, N_FEATURES>& m)
+      {
+        std::array<double, N_FEATURES> x {};
+        for (std::size_t i = 0; i < N_FEATURES; ++i) x[i] = f[i] - m[i];
+        return x;
+      };
+      for (const auto& f : pos) for (std::size_t i = 0; i < N_FEATURES; ++i) sd[i] += std::pow(f[i] - mp[i], 2) / n;
+      for (const auto& f : neg) for (std::size_t i = 0; i < N_FEATURES; ++i) sd[i] += std::pow(f[i] - mn[i], 2) / n;
+      for (auto& s : sd) s = s > 0.0 ? std::sqrt(s) : 1.0;
+      // Ledoit-Wolf shrinkage of the pooled within-class covariance: the shrinkage intensity comes from the data.
+      double s[N_FEATURES][N_FEATURES] {};
+      double sum_x4 = 0.0;
+      const auto accumulate = [&](const auto& rows, const auto& mean)
+      {
+        for (const auto& f : rows)
+        {
+          auto x = centered(f, mean);
+          double norm2 = 0.0;
+          for (std::size_t i = 0; i < N_FEATURES; ++i) x[i] /= sd[i], norm2 += x[i] * x[i];
+          sum_x4 += norm2 * norm2;
+          for (std::size_t i = 0; i < N_FEATURES; ++i)
+            for (std::size_t j = 0; j < N_FEATURES; ++j) s[i][j] += x[i] * x[j] / n;
+        }
+      };
+      accumulate(pos, mp);
+      accumulate(neg, mn);
+      double mu = 0.0, s_norm2 = 0.0, delta2 = 0.0;
+      for (std::size_t i = 0; i < N_FEATURES; ++i) mu += s[i][i] / N_FEATURES;
+      for (std::size_t i = 0; i < N_FEATURES; ++i)
+        for (std::size_t j = 0; j < N_FEATURES; ++j)
+        {
+          s_norm2 += s[i][j] * s[i][j];
+          delta2 += std::pow(s[i][j] - (i == j ? mu : 0.0), 2);
+        }
+      const double beta2 = std::min(delta2, (sum_x4 / n - s_norm2) / n);
+      out.shrinkage = delta2 > 0.0 ? std::max(0.0, beta2) / delta2 : 1.0;
+      double a[N_FEATURES][N_FEATURES + 1] {};
+      for (std::size_t i = 0; i < N_FEATURES; ++i)
+      {
+        for (std::size_t j = 0; j < N_FEATURES; ++j) a[i][j] = (1.0 - out.shrinkage) * s[i][j] + (i == j ? out.shrinkage * mu : 0.0);
+        a[i][N_FEATURES] = (mp[i] - mn[i]) / sd[i];
+      }
+      for (std::size_t col = 0; col < N_FEATURES; ++col)
+      {
+        std::size_t pivot = col;
+        for (std::size_t r = col + 1; r < N_FEATURES; ++r) if (std::abs(a[r][col]) > std::abs(a[pivot][col])) pivot = r;
+        if (a[pivot][col] == 0.0) return out;
+        for (std::size_t j = 0; j <= N_FEATURES; ++j) std::swap(a[col][j], a[pivot][j]);
+        for (std::size_t r = 0; r < N_FEATURES; ++r)
+        {
+          if (r == col) continue;
+          const double factor = a[r][col] / a[col][col];
+          for (std::size_t j = col; j <= N_FEATURES; ++j) a[r][j] -= factor * a[col][j];
+        }
+      }
+      for (std::size_t i = 0; i < N_FEATURES; ++i) out.weights[i] = a[i][N_FEATURES] / a[i][i] / sd[i];
+      // K: the number of windows that keeps the right peak of 99 % of the true survey claimants. Per claimant, the
+      // rank of its best right-peak window among its own windows under the fitted score. Claimants come from q <= 0.2,
+      // so some target claimants are false; the decoy claimants give the rank distribution of false claimants
+      // (target-decoy assumption), and the true-claimant distribution is (F_target - pi F_decoy) / (1 - pi) with
+      // pi = decoy claimants / target claimants.
+      const auto score = [&](const Candidate& c)
+      {
+        const auto f = features(c, rt_tolerance_s);
+        double x = 0.0;
+        for (std::size_t i = 0; i < N_FEATURES; ++i) x += out.weights[i] * f[i];
+        return x;
+      };
+      // Per claimant precursor (dense slot): best right-peak score, rank, decoy class.
+      std::uint32_t max_p = 0;
+      for (const auto& c : candidates) max_p = std::max(max_p, c.precursor);
+      std::vector<std::int32_t> slot(std::size_t(max_p) + 1, -1);
+      std::vector<double> best_score;
+      std::vector<std::size_t> rank;
+      std::vector<char> slot_decoy;
+      std::vector<double> window_score(candidates.size());
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+      {
+        const auto& c = candidates[i];
+        window_score[i] = score(c);
+        const double apex = apex_of(c.precursor);
+        if (!std::isfinite(apex) || apex < c.peak.rt_start || apex > c.peak.rt_end) continue;
+        auto& s = slot[c.precursor];
+        if (s < 0)
+        {
+          s = static_cast<std::int32_t>(best_score.size());
+          best_score.push_back(-std::numeric_limits<double>::infinity());
+          rank.push_back(1);
+          slot_decoy.push_back(c.decoy ? 1 : 0);
+        }
+        best_score[s] = std::max(best_score[s], window_score[i]);
+      }
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+      {
+        const auto s = slot[candidates[i].precursor];
+        if (s >= 0 && window_score[i] > best_score[s]) ++rank[s];
+      }
+      std::vector<std::size_t> target_ranks, decoy_ranks;
+      for (std::size_t s = 0; s < rank.size(); ++s) (slot_decoy[s] ? decoy_ranks : target_ranks).push_back(rank[s]);
+      out.hits = target_ranks.size();
+      out.decoy_hits = decoy_ranks.size();
+      if (target_ranks.empty() || decoy_ranks.size() >= target_ranks.size()) return out;
+      std::sort(target_ranks.begin(), target_ranks.end());
+      std::sort(decoy_ranks.begin(), decoy_ranks.end());
+      const double pi = double(decoy_ranks.size()) / double(target_ranks.size());
+      const std::size_t max_rank = target_ranks.back();
+      out.k = max_rank;
+      for (std::size_t k = 1; k <= max_rank; ++k)
+      {
+        const double ft = double(std::upper_bound(target_ranks.begin(), target_ranks.end(), k) - target_ranks.begin()) / target_ranks.size();
+        const double fd = decoy_ranks.empty() ? 0.0
+                          : double(std::upper_bound(decoy_ranks.begin(), decoy_ranks.end(), k) - decoy_ranks.begin()) / decoy_ranks.size();
+        if ((ft - pi * fd) / (1.0 - pi) >= 0.99) { out.k = k; break; }
+      }
+      out.valid = true;
+      return out;
+    }
+
     std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
                                   const std::vector<double>* claim_rank, double apex_tolerance_s,
                                   const std::optional<std::array<double, 7>>& weights, double margin, std::size_t k_min)
@@ -1919,7 +2062,7 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_NO_PLAIN_INTERFERENCE");
       return value && std::string(value) == "1";
     }();
-    if (prune_k > 0 && !result.windows.empty())
+    if ((prune_k > 0 || prune_mode == "free") && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
       input.reserve(result.windows.size());
@@ -1939,8 +2082,25 @@ namespace OpenMS::OpenDIA
       }
       std::optional<std::array<double, 7>> fitted;
       if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
-      const auto kept = WindowPrune::keep(input, prune_k, prune_mode, prune_protect || prune_mode != "fit" ? claim_rank : nullptr,
-                                          rt_tolerance_s, fitted, prune_margin, prune_k_min);
+      std::vector<std::size_t> kept;
+      if (prune_mode == "free")
+      {
+        const auto ff = WindowPrune::fitFree(input, claim_rank, rt_tolerance_s);
+        std::string text;
+        for (const double x : ff.weights) text += (text.empty() ? "" : ",") + std::to_string(x);
+        say("Window prune free fit: valid=" + std::to_string(ff.valid) + " k=" + std::to_string(ff.k) + " positives=" +
+            std::to_string(ff.positives) + " negatives=" + std::to_string(ff.negatives) + " target_claimants=" + std::to_string(ff.hits) +
+            " decoy_claimants=" + std::to_string(ff.decoy_hits) + " shrinkage=" + std::to_string(ff.shrinkage) + " weights=" + text);
+        if (ff.valid) kept = WindowPrune::keep(input, ff.k, "fit", nullptr, rt_tolerance_s, ff.weights);
+        else
+        {
+          kept.resize(input.size());
+          std::iota(kept.begin(), kept.end(), std::size_t {0});
+        }
+      }
+      else
+        kept = WindowPrune::keep(input, prune_k, prune_mode, prune_protect || prune_mode != "fit" ? claim_rank : nullptr,
+                                 rt_tolerance_s, fitted, prune_margin, prune_k_min);
       if (prune_mode == "fit")
       {
         std::string text;

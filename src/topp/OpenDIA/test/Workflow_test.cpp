@@ -1145,6 +1145,29 @@ void windowPruneTests()
   std::size_t pos = 0, neg = 0;
   const auto w = WindowPrune::fit(f, &apex, 5.0, pos, neg);
   require(w && pos == 200 && neg == 400 && (*w)[0] > 0.0, "fit learns that coelution marks the right peak");
+  // Free fit: the same targets with window boundaries (right peak contains the survey apex), plus 20 decoy claimants
+  // whose right peak ranks last. K keeps the right peak of the true claimants: 1 here.
+  for (auto& x : f) x.peak.rt_start = x.peak.rt_apex - 2.0, x.peak.rt_end = x.peak.rt_apex + 2.0;
+  for (std::uint32_t p = 200; p < 220; ++p)
+  {
+    apex.push_back(1.0);
+    apex.push_back(100.0);
+    for (int j = 0; j < 3; ++j)
+    {
+      WindowPrune::Candidate x;
+      x.precursor = p;
+      x.decoy = true;
+      x.peak.rt_apex = j == 0 ? 100.5 : 100.0 + 20.0 * j;
+      x.peak.rt_start = x.peak.rt_apex - 2.0, x.peak.rt_end = x.peak.rt_apex + 2.0;
+      x.peak.coelution = j == 0 ? 0.1 : 0.5;
+      f.push_back(x);
+    }
+  }
+  const auto ff = WindowPrune::fitFree(f, &apex, 5.0);
+  require(ff.valid && ff.positives == 200 && ff.negatives == 400 && ff.weights[0] > 0.0, "free fit uses boundary labels of target claimants");
+  require(ff.hits == 200 && ff.decoy_hits == 20 && ff.k == 1, "free fit K covers the true claimants, decoy claimants model the false ones");
+  require(ff.shrinkage >= 0.0 && ff.shrinkage <= 1.0, "Ledoit-Wolf shrinkage is in [0, 1]");
+  require(!WindowPrune::fitFree(f, nullptr, 5.0).valid, "free fit without survey claimants is not valid");
 }
 
 int main(int argc, char** argv)

@@ -48,6 +48,16 @@ namespace OpenMS::OpenDIA
     std::optional<std::array<double, 7>> fit(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank,
                                              double rt_tolerance_s, std::size_t& positives, std::size_t& negatives);
 
+    /// Constant-free fit: window-boundary labels, Ledoit-Wolf LDA, and K from the true-claimant rank distribution.
+    struct FreeFit
+    {
+      bool valid = false;
+      std::array<double, 7> weights {};
+      std::size_t k = 0, positives = 0, negatives = 0, hits = 0, decoy_hits = 0;
+      double shrinkage = 0.0;
+    };
+    FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s);
+
     std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
                                   const std::vector<double>* claim_rank, double apex_tolerance_s,
                                   const std::optional<std::array<double, 7>>& weights = std::nullopt,
