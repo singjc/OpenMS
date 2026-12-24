@@ -282,8 +282,82 @@ namespace OpenMS::OpenDIA
                           : double(std::upper_bound(decoy_ranks.begin(), decoy_ranks.end(), k) - decoy_ranks.begin()) / decoy_ranks.size();
         if ((ft - pi * fd) / (1.0 - pi) >= 0.99) { out.k = k; break; }
       }
+      // Scale of the score as a log-likelihood ratio: one temperature t, fitted by maximum likelihood of the right
+      // peak among the windows of each target claimant (conditional logit). Golden-section search on log t.
+      {
+        std::vector<std::vector<std::pair<double, bool>>> groups(rank.size());
+        for (std::size_t i = 0; i < candidates.size(); ++i)
+        {
+          const auto s = slot[candidates[i].precursor];
+          if (s < 0 || slot_decoy[s]) continue;
+          const double apex = apex_of(candidates[i].precursor);
+          groups[s].push_back({window_score[i], apex >= candidates[i].peak.rt_start && apex <= candidates[i].peak.rt_end});
+        }
+        const auto loglik = [&](double t)
+        {
+          double ll = 0.0;
+          for (const auto& g : groups)
+          {
+            if (g.size() < 2) continue;
+            double m = -std::numeric_limits<double>::infinity();
+            for (const auto& [x, r] : g) m = std::max(m, x);
+            double all = 0.0, right = 0.0;
+            for (const auto& [x, r] : g)
+            {
+              const double e = std::exp(t * (x - m));
+              all += e;
+              if (r) right += e;
+            }
+            ll += std::log(right) - std::log(all);
+          }
+          return ll;
+        };
+        double a = std::log(1e-3), b = std::log(1e3);
+        const double phi = (std::sqrt(5.0) - 1.0) / 2.0;
+        double c = b - phi * (b - a), d = a + phi * (b - a), fc = loglik(std::exp(c)), fd = loglik(std::exp(d));
+        for (int it = 0; it < 60; ++it)
+        {
+          if (fc > fd) { b = d; d = c; fd = fc; c = b - phi * (b - a); fc = loglik(std::exp(c)); }
+          else { a = c; c = d; fc = fd; d = a + phi * (b - a); fd = loglik(std::exp(d)); }
+        }
+        out.temperature = std::exp((a + b) / 2.0);
+      }
       out.valid = true;
       return out;
+    }
+
+    std::vector<std::size_t> keepPosterior(const std::vector<Candidate>& candidates, const FreeFit& fit, double rt_tolerance_s,
+                                           double coverage)
+    {
+      // Per precursor: posterior of each window = softmax(t * score) (one right peak among the windows). Keep the
+      // windows in score order until their posterior sum reaches the coverage.
+      std::vector<double> s(candidates.size());
+      for (std::size_t i = 0; i < candidates.size(); ++i) s[i] = preScore(candidates[i], NAN, rt_tolerance_s, fit.weights, 0.0);
+      std::vector<std::size_t> order(candidates.size());
+      std::iota(order.begin(), order.end(), std::size_t {0});
+      std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y)
+      {
+        if (candidates[x].precursor != candidates[y].precursor) return candidates[x].precursor < candidates[y].precursor;
+        return s[x] != s[y] ? s[x] > s[y] : x < y;
+      });
+      std::vector<std::size_t> result;
+      for (std::size_t begin = 0; begin < order.size();)
+      {
+        std::size_t end = begin;
+        while (end < order.size() && candidates[order[end]].precursor == candidates[order[begin]].precursor) ++end;
+        double total = 0.0;
+        for (std::size_t j = begin; j < end; ++j) total += std::exp(fit.temperature * (s[order[j]] - s[order[begin]]));
+        double sum = 0.0;
+        for (std::size_t j = begin; j < end; ++j)
+        {
+          result.push_back(order[j]);
+          sum += std::exp(fit.temperature * (s[order[j]] - s[order[begin]]));
+          if (sum >= coverage * total) break;
+        }
+        begin = end;
+      }
+      std::sort(result.begin(), result.end());
+      return result;
     }
 
     std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, std::string_view mode,
@@ -2062,7 +2136,7 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_NO_PLAIN_INTERFERENCE");
       return value && std::string(value) == "1";
     }();
-    if ((prune_k > 0 || prune_mode == "free") && !result.windows.empty())
+    if ((prune_k > 0 || prune_mode == "free" || prune_mode == "free2") && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
       input.reserve(result.windows.size());
@@ -2083,15 +2157,16 @@ namespace OpenMS::OpenDIA
       std::optional<std::array<double, 7>> fitted;
       if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
       std::vector<std::size_t> kept;
-      if (prune_mode == "free")
+      if (prune_mode == "free" || prune_mode == "free2")
       {
         const auto ff = WindowPrune::fitFree(input, claim_rank, rt_tolerance_s);
         std::string text;
         for (const double x : ff.weights) text += (text.empty() ? "" : ",") + std::to_string(x);
         say("Window prune free fit: valid=" + std::to_string(ff.valid) + " k=" + std::to_string(ff.k) + " positives=" +
             std::to_string(ff.positives) + " negatives=" + std::to_string(ff.negatives) + " target_claimants=" + std::to_string(ff.hits) +
-            " decoy_claimants=" + std::to_string(ff.decoy_hits) + " shrinkage=" + std::to_string(ff.shrinkage) + " weights=" + text);
-        if (ff.valid) kept = WindowPrune::keep(input, ff.k, "fit", nullptr, rt_tolerance_s, ff.weights);
+            " decoy_claimants=" + std::to_string(ff.decoy_hits) + " shrinkage=" + std::to_string(ff.shrinkage) + " temperature=" + std::to_string(ff.temperature) + " weights=" + text);
+        if (ff.valid && prune_mode == "free2") kept = WindowPrune::keepPosterior(input, ff, rt_tolerance_s, 0.99);
+        else if (ff.valid) kept = WindowPrune::keep(input, ff.k, "fit", nullptr, rt_tolerance_s, ff.weights);
         else
         {
           kept.resize(input.size());

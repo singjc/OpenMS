@@ -1168,6 +1168,20 @@ void windowPruneTests()
   require(ff.hits == 200 && ff.decoy_hits == 20 && ff.k == 1, "free fit K covers the true claimants, decoy claimants model the false ones");
   require(ff.shrinkage >= 0.0 && ff.shrinkage <= 1.0, "Ledoit-Wolf shrinkage is in [0, 1]");
   require(!WindowPrune::fitFree(f, nullptr, 5.0).valid, "free fit without survey claimants is not valid");
+  require(ff.temperature > 0.0, "free fit temperature is positive");
+  // Posterior keep: a precursor with one clear best window keeps fewer windows than one with equal scores.
+  std::vector<WindowPrune::Candidate> pk(8);
+  for (std::size_t i = 0; i < pk.size(); ++i)
+  {
+    pk[i].precursor = i < 4 ? 0 : 1;
+    pk[i].peak.coelution = i < 4 ? (i == 0 ? 50.0 : 0.0) : 1.0;
+  }
+  WindowPrune::FreeFit pf;
+  pf.valid = true;
+  pf.weights[0] = 1.0;
+  const auto pkept = WindowPrune::keepPosterior(pk, pf, 5.0, 0.99);
+  require(std::count_if(pkept.begin(), pkept.end(), [](std::size_t i) { return i < 4; }) == 1 &&
+          std::count_if(pkept.begin(), pkept.end(), [](std::size_t i) { return i >= 4; }) == 4, "posterior keep adapts to the score spread");
 }
 
 int main(int argc, char** argv)
