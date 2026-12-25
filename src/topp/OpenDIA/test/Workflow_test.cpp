@@ -1169,6 +1169,7 @@ void windowPruneTests()
   require(ff.shrinkage >= 0.0 && ff.shrinkage <= 1.0, "Ledoit-Wolf shrinkage is in [0, 1]");
   require(!WindowPrune::fitFree(f, nullptr, 5.0).valid, "free fit without survey claimants is not valid");
   require(ff.temperature > 0.0, "free fit temperature is positive");
+  require(ff.k_weighted >= 1 && ff.weight_total > 0.0, "bias-corrected K is set from weighted claimants");
   // Posterior keep: a precursor with one clear best window keeps fewer windows than one with equal scores.
   std::vector<WindowPrune::Candidate> pk(8);
   for (std::size_t i = 0; i < pk.size(); ++i)

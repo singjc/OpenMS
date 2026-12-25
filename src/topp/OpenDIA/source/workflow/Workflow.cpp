@@ -282,6 +282,49 @@ namespace OpenMS::OpenDIA
                           : double(std::upper_bound(decoy_ranks.begin(), decoy_ranks.end(), k) - decoy_ranks.begin()) / decoy_ranks.size();
         if ((ft - pi * fd) / (1.0 - pi) >= 0.99) { out.k = k; break; }
       }
+      // Bias-corrected K: the target claimants are the strong precursors. Weight each target claimant so that the
+      // claimants get the strength distribution of all present targets. Strength = best window score of a precursor.
+      // Present targets = all targets minus all decoys (target-decoy assumption, per strength interval). Intervals:
+      // between consecutive claimant strengths; a precursor weaker than every claimant goes to the weakest claimant.
+      {
+        std::vector<double> strength(std::size_t(max_p) + 1, -std::numeric_limits<double>::infinity());
+        std::vector<char> is_decoy(std::size_t(max_p) + 1, 0), seen(std::size_t(max_p) + 1, 0);
+        for (std::size_t i = 0; i < candidates.size(); ++i)
+        {
+          const auto pi = candidates[i].precursor;
+          strength[pi] = std::max(strength[pi], window_score[i]);
+          is_decoy[pi] = candidates[i].decoy ? 1 : 0;
+          seen[pi] = 1;
+        }
+        std::vector<std::pair<double, std::size_t>> claim;
+        for (std::size_t pi = 0; pi < slot.size(); ++pi)
+          if (slot[pi] >= 0 && !slot_decoy[slot[pi]]) claim.push_back({strength[pi], rank[slot[pi]]});
+        std::sort(claim.begin(), claim.end());
+        std::vector<double> w(claim.size(), 0.0);
+        for (std::size_t pi = 0; pi < seen.size(); ++pi)
+        {
+          if (!seen[pi]) continue;
+          auto at = std::lower_bound(claim.begin(), claim.end(), std::make_pair(strength[pi], std::size_t {0}),
+                                     [](const auto& x, const auto& y) { return x.first < y.first; });
+          const std::size_t idx = at == claim.end() ? claim.size() - 1 : std::size_t(at - claim.begin());
+          w[idx] += is_decoy[pi] ? -1.0 : 1.0;
+        }
+        double total = 0.0;
+        for (auto& x : w) total += (x = std::max(0.0, x));
+        out.k_weighted = out.k;
+        if (total > 0.0)
+        {
+          std::vector<double> by_rank(max_rank + 1, 0.0);
+          for (std::size_t i = 0; i < claim.size(); ++i) by_rank[claim[i].second] += w[i];
+          double sum = 0.0;
+          for (std::size_t k = 1; k <= max_rank; ++k)
+          {
+            sum += by_rank[k];
+            if (sum >= 0.99 * total) { out.k_weighted = k; break; }
+          }
+        }
+        out.weight_total = total;
+      }
       // Scale of the score as a log-likelihood ratio: one temperature t, fitted by maximum likelihood of the right
       // peak among the windows of each target claimant (conditional logit). Golden-section search on log t.
       {
@@ -2136,7 +2179,7 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_NO_PLAIN_INTERFERENCE");
       return value && std::string(value) == "1";
     }();
-    if ((prune_k > 0 || prune_mode == "free" || prune_mode == "free2") && !result.windows.empty())
+    if ((prune_k > 0 || prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3") && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
       input.reserve(result.windows.size());
@@ -2157,15 +2200,17 @@ namespace OpenMS::OpenDIA
       std::optional<std::array<double, 7>> fitted;
       if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
       std::vector<std::size_t> kept;
-      if (prune_mode == "free" || prune_mode == "free2")
+      if (prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3")
       {
         const auto ff = WindowPrune::fitFree(input, claim_rank, rt_tolerance_s);
         std::string text;
         for (const double x : ff.weights) text += (text.empty() ? "" : ",") + std::to_string(x);
         say("Window prune free fit: valid=" + std::to_string(ff.valid) + " k=" + std::to_string(ff.k) + " positives=" +
             std::to_string(ff.positives) + " negatives=" + std::to_string(ff.negatives) + " target_claimants=" + std::to_string(ff.hits) +
-            " decoy_claimants=" + std::to_string(ff.decoy_hits) + " shrinkage=" + std::to_string(ff.shrinkage) + " temperature=" + std::to_string(ff.temperature) + " weights=" + text);
+            " decoy_claimants=" + std::to_string(ff.decoy_hits) + " shrinkage=" + std::to_string(ff.shrinkage) + " temperature=" + std::to_string(ff.temperature) + " k_weighted=" + std::to_string(ff.k_weighted) +
+            " weight_total=" + std::to_string(ff.weight_total) + " weights=" + text);
         if (ff.valid && prune_mode == "free2") kept = WindowPrune::keepPosterior(input, ff, rt_tolerance_s, 0.99);
+        else if (ff.valid && prune_mode == "free3") kept = WindowPrune::keep(input, ff.k_weighted, "fit", nullptr, rt_tolerance_s, ff.weights);
         else if (ff.valid) kept = WindowPrune::keep(input, ff.k, "fit", nullptr, rt_tolerance_s, ff.weights);
         else
         {

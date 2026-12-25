@@ -55,7 +55,9 @@ namespace OpenMS::OpenDIA
       std::array<double, 7> weights {};
       std::size_t k = 0, positives = 0, negatives = 0, hits = 0, decoy_hits = 0;
       double shrinkage = 0.0;
-      double temperature = 1.0;  ///< Scale of the score as a log-likelihood ratio (conditional logit on the claimants).
+      double temperature = 1.0;
+      std::size_t k_weighted = 0;  ///< K from claimants weighted to the strength distribution of present targets.
+      double weight_total = 0.0;  ///< Scale of the score as a log-likelihood ratio (conditional logit on the claimants).
     };
     FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s);
     /// Per precursor, the windows in score order until their posterior sum (softmax of temperature * score) reaches coverage.
