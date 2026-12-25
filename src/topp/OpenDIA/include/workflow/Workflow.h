@@ -60,6 +60,7 @@ namespace OpenMS::OpenDIA
       double weight_total = 0.0;  ///< Scale of the score as a log-likelihood ratio (conditional logit on the claimants).
     };
     FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s);
+    std::array<double, 7> diagFeatures(const Candidate& c, double rt_tolerance_s);
     /// Per precursor, the windows in score order until their posterior sum (softmax of temperature * score) reaches coverage.
     std::vector<std::size_t> keepPosterior(const std::vector<Candidate>& candidates, const FreeFit& fit, double rt_tolerance_s,
                                            double coverage);
@@ -308,6 +309,7 @@ namespace OpenMS::OpenDIA
     double q_value = 1.0;
     float network_score = CrossFitScorer::NOT_KEPT;  ///< Calibrated network score before the GBM rescore (diagnostic).
     double network_q_value = 1.0;                     ///< Pooled paired TDC q of network_score (diagnostic).
+    std::uint16_t exp_prerank = 0;                    ///< Experiment: pre-score rank within the precursor (0 = not set).
   };
 
   struct RunResult

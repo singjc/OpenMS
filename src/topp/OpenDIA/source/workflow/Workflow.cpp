@@ -143,6 +143,8 @@ namespace OpenMS::OpenDIA
       return w;
     }
 
+    std::array<double, 7> diagFeatures(const Candidate& c, double rt_tolerance_s) { return features(c, rt_tolerance_s); }
+
     FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s)
     {
       // Labels from the run survey only, no tuned distances: a window of a survey claimant (target) is a right peak
@@ -2179,7 +2181,7 @@ namespace OpenMS::OpenDIA
       const char* value = std::getenv("OPENDIA_EXP_NO_PLAIN_INTERFERENCE");
       return value && std::string(value) == "1";
     }();
-    if ((prune_k > 0 || prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3") && !result.windows.empty())
+    if ((prune_k > 0 || prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3" || prune_mode == "diag") && !result.windows.empty())
     {
       std::vector<WindowPrune::Candidate> input;
       input.reserve(result.windows.size());
@@ -2200,7 +2202,7 @@ namespace OpenMS::OpenDIA
       std::optional<std::array<double, 7>> fitted;
       if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
       std::vector<std::size_t> kept;
-      if (prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3")
+      if (prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3" || prune_mode == "diag")
       {
         const auto ff = WindowPrune::fitFree(input, claim_rank, rt_tolerance_s);
         std::string text;
@@ -2209,7 +2211,31 @@ namespace OpenMS::OpenDIA
             std::to_string(ff.positives) + " negatives=" + std::to_string(ff.negatives) + " target_claimants=" + std::to_string(ff.hits) +
             " decoy_claimants=" + std::to_string(ff.decoy_hits) + " shrinkage=" + std::to_string(ff.shrinkage) + " temperature=" + std::to_string(ff.temperature) + " k_weighted=" + std::to_string(ff.k_weighted) +
             " weight_total=" + std::to_string(ff.weight_total) + " weights=" + text);
-        if (ff.valid && prune_mode == "free2") kept = WindowPrune::keepPosterior(input, ff, rt_tolerance_s, 0.99);
+        if (prune_mode == "diag")
+        {
+          // Diagnostic: keep all windows, store each window's pre-score rank within its precursor (1 = best).
+          std::vector<double> sc(input.size());
+          for (std::size_t i = 0; i < input.size(); ++i)
+          {
+            double x = 0.0;
+            const auto f = WindowPrune::diagFeatures(input[i], rt_tolerance_s);
+            for (std::size_t j = 0; j < 7; ++j) x += ff.weights[j] * f[j];
+            sc[i] = x;
+          }
+          std::vector<std::size_t> order(input.size());
+          std::iota(order.begin(), order.end(), std::size_t {0});
+          std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+          { return input[a].precursor != input[b].precursor ? input[a].precursor < input[b].precursor : sc[a] > sc[b]; });
+          std::uint16_t r = 0;
+          for (std::size_t j = 0; j < order.size(); ++j)
+          {
+            r = (j == 0 || input[order[j]].precursor != input[order[j - 1]].precursor) ? 1 : static_cast<std::uint16_t>(r + 1);
+            result.windows[order[j]].exp_prerank = r;
+          }
+          kept.resize(input.size());
+          std::iota(kept.begin(), kept.end(), std::size_t {0});
+        }
+        else if (ff.valid && prune_mode == "free2") kept = WindowPrune::keepPosterior(input, ff, rt_tolerance_s, 0.99);
         else if (ff.valid && prune_mode == "free3") kept = WindowPrune::keep(input, ff.k_weighted, "fit", nullptr, rt_tolerance_s, ff.weights);
         else if (ff.valid) kept = WindowPrune::keep(input, ff.k, "fit", nullptr, rt_tolerance_s, ff.weights);
         else
@@ -2959,6 +2985,39 @@ namespace OpenMS::OpenDIA
     {
       windows[i].score = scored.score[i];
       windows[i].q_value = scored.q_value[i];
+    }
+    if (n > 0 && windows[0].exp_prerank > 0)
+    {
+      // Diagnostic: pre-score rank of the best window of each target precursor at q <= 0.01 (the reported window).
+      std::vector<std::uint32_t> best(lib.precursors.size(), UINT32_MAX);
+      for (std::uint32_t i = 0; i < n; ++i)
+      {
+        auto& b = best[windows[i].precursor];
+        if (b == UINT32_MAX || windows[i].score > windows[b].score) b = i;
+      }
+      std::vector<std::uint16_t> all, claim, other, fold0;
+      for (std::size_t pi = 0; pi < best.size(); ++pi)
+      {
+        if (best[pi] == UINT32_MAX || lib.precursors[pi].decoy || !(windows[best[pi]].q_value <= 0.01)) continue;
+        const auto r = windows[best[pi]].exp_prerank;
+        all.push_back(r);
+        const bool is_claim = claim_rank != nullptr && 2 * pi + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * pi + 1]);
+        (is_claim ? claim : other).push_back(r);
+        if (lib.precursors[pi].fold == 0) fold0.push_back(r);
+      }
+      const auto q = [](std::vector<std::uint16_t> v, double f)
+      {
+        if (v.empty()) return 0;
+        std::sort(v.begin(), v.end());
+        return int(v[std::min(v.size() - 1, std::size_t(std::ceil(f * v.size())) - 1)]);
+      };
+      const auto line = [&](const char* name, const std::vector<std::uint16_t>& v)
+      {
+        return std::string(" ") + name + "(n=" + std::to_string(v.size()) + " q90=" + std::to_string(q(v, 0.90)) + " q95=" +
+               std::to_string(q(v, 0.95)) + " q99=" + std::to_string(q(v, 0.99)) + " q995=" + std::to_string(q(v, 0.995)) + ")";
+      };
+      say("Window prune diag: pass=" + std::string(pass) + line("reported", all) + line("claimants", claim) + line("others", other) +
+          line("fold0", fold0));
     }
     std::size_t at1 = 0;
     for (std::size_t i = 0; i < n; ++i) at1 += !lib.precursors[windows[i].precursor].decoy && windows[i].q_value <= 0.01;
