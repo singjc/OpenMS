@@ -3037,6 +3037,9 @@ namespace OpenMS::OpenDIA
           std::uint8_t decoy;
           std::uint8_t claim;
           float score;
+          float raw;     // h' w of the window's fold model (all windows)
+          float linear;  // z' w_z (selects the scored window of a precursor)
+          std::uint8_t fold;
           std::array<float, 8> feat;
         };
 #pragma pack(pop)
@@ -3050,6 +3053,8 @@ namespace OpenMS::OpenDIA
             const bool is_claim = claim_rank != nullptr && 2 * pi + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * pi + 1]);
             rows[i] = Row{pi, lib.precursors[pi].pair, windows[i].exp_prerank, std::uint8_t(lib.precursors[pi].decoy ? 1 : 0),
                           std::uint8_t(is_claim ? 1 : 0), float(windows[i].score),
+                          i < scored.raw_score.size() ? scored.raw_score[i] : NAN, i < scored.linear.size() ? scored.linear[i] : NAN,
+                          lib.precursors[pi].fold,
                           windows[i].exp_index < result.exp_features.size() ? result.exp_features[windows[i].exp_index] : std::array<float, 8> {}};
           }
           std::fwrite(rows.data(), sizeof(Row), rows.size(), f);
