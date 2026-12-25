@@ -33,6 +33,36 @@
 
 namespace OpenMS::OpenDIA
 {
+  namespace WindowPrune
+  {
+    struct Candidate
+    {
+      std::uint32_t precursor = 0;
+      SearchPeak peak;
+      bool decoy = false;
+    };
+
+    /**
+      @brief Per-run window pre-score and its scale, fitted on the survey claimants of the run.
+
+      Labels: a window of a target survey claimant is a right peak when the survey apex is inside its boundaries. The
+      pre-score is a Ledoit-Wolf shrunk LDA on search-only features. keep() keeps the top K windows per precursor.
+    */
+    struct Fit
+    {
+      bool valid = false;  ///< False when the run has too few labelled windows or claimants: keep all windows.
+      std::array<double, 7> weights {};
+      std::size_t positives = 0, negatives = 0, target_claimants = 0;
+      double shrinkage = 0.0;
+    };
+
+    /// claim_rank: survey score and apex RT of precursor p at 2p and 2p + 1 (NaN when p is not a survey claimant).
+    Fit fit(const std::vector<Candidate>& candidates, const std::vector<double>& claim_rank, double rt_tolerance_s);
+
+    /// Indices (ascending) of the kept windows: the top @p k windows per precursor by pre-score, all windows if @p fit is not valid.
+    std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, const Fit& fit, double rt_tolerance_s);
+  }
+
   /**
     @brief The library of one OpenDIA analysis: precursors with their target-decoy pairing, peptide family, fold, the
     search fragments (up to 6) and the scoring fragments (up to 12).
@@ -244,6 +274,16 @@ namespace OpenMS::OpenDIA
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
   /// Candidate peaks of the RT-refined pass with RunOptions::max_peaks = 0.
   inline constexpr std::size_t SURVEY_REFINE_PEAKS = 28;
+
+  /**
+    @brief K is the run-stage window budget.
+
+    K is a window budget of the same kind as SURVEY_REFINE_PEAKS. The fitted pre-score ranks the windows better than
+    the coelution rank, so a smaller budget keeps the same identifications. On three sets, Exploris PXD046444, Astral
+    100/250 pg PXD046357, and FAIMS 100/250 pg PXD049412, the precursor changes at equal entrapment FDP 1 % were
+    -0.7 %, +2.3 %, and -0.5 %. The run stage was -31..-55 % and peak memory was -45..-60 %.
+  */
+  inline constexpr std::size_t WINDOW_PRUNE_K = 10;
 
   /**
     @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).
