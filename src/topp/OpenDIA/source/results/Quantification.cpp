@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -340,10 +341,18 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     const auto it = observed.find({decoy, g});
     return it == observed.end() ? 0.0 : it->second;
   };
+  // EXPERIMENT ONLY. OPENDIA_EXP_RAZOR=score_only: develop grouping (only peptides with one source accession map).
+  // OPENDIA_EXP_RAZOR=razor_only: razor groups, develop protein score (best precursor score of the group).
+  const std::string exp_mode = std::getenv("OPENDIA_EXP_RAZOR") ? std::getenv("OPENDIA_EXP_RAZOR") : "";
   for (std::size_t f = 0; f < family_candidates.size(); ++f)
   {
     const auto& candidates = family_candidates[f];
     if (candidates.empty()) continue;
+    if (exp_mode == "score_only")
+    {
+      const auto& src = out.peptides[f].decoy && ! family_target_proteins[f].empty() ? family_target_proteins[f] : family_proteins[f];
+      if (src.size() != 1) continue;
+    }
     const auto chosen = *std::min_element(candidates.begin(), candidates.end(), [&](const auto& a, const auto& b) {
       const double x = seen(out.peptides[f].decoy, a), y = seen(out.peptides[f].decoy, b);
       if (x != y) return x > y;
@@ -427,7 +436,12 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       const double f = it == group_best[r].end()
                          ? 0.0
                          : double(std::lower_bound(bests.begin(), bests.end(), it->second) - bests.begin()) / double(bests.size());
-      evidence(out.protein_groups[g], r, x + gap * f);
+      if (exp_mode == "razor_only")
+      {
+        if (it != group_best[r].end()) evidence(out.protein_groups[g], r, it->second);
+      }
+      else
+        evidence(out.protein_groups[g], r, x + gap * f);
     }
   }
   EntityInference::estimate(out.protein_groups, runs.size(), "protein", out.inference_warnings);
