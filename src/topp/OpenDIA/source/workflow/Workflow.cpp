@@ -2215,11 +2215,18 @@ namespace OpenMS::OpenDIA
         {
           // Diagnostic: keep all windows, store each window's pre-score rank within its precursor (1 = best).
           std::vector<double> sc(input.size());
+          result.exp_features.assign(input.size(), {});
           for (std::size_t i = 0; i < input.size(); ++i)
           {
             double x = 0.0;
             const auto f = WindowPrune::diagFeatures(input[i], rt_tolerance_s);
-            for (std::size_t j = 0; j < 7; ++j) x += ff.weights[j] * f[j];
+            for (std::size_t j = 0; j < 7; ++j)
+            {
+              x += ff.weights[j] * f[j];
+              result.exp_features[i][j] = float(f[j]);
+            }
+            result.exp_features[i][7] = float(x);
+            result.windows[i].exp_index = std::uint32_t(i);
             sc[i] = x;
           }
           std::vector<std::size_t> order(input.size());
@@ -3030,6 +3037,7 @@ namespace OpenMS::OpenDIA
           std::uint8_t decoy;
           std::uint8_t claim;
           float score;
+          std::array<float, 8> feat;
         };
 #pragma pack(pop)
         const std::string file = std::string(dir) + "/" + std::filesystem::path(path).stem().string() + "." + std::string(pass) + ".bin";
@@ -3041,7 +3049,8 @@ namespace OpenMS::OpenDIA
             const auto pi = windows[i].precursor;
             const bool is_claim = claim_rank != nullptr && 2 * pi + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * pi + 1]);
             rows[i] = Row{pi, lib.precursors[pi].pair, windows[i].exp_prerank, std::uint8_t(lib.precursors[pi].decoy ? 1 : 0),
-                          std::uint8_t(is_claim ? 1 : 0), float(windows[i].score)};
+                          std::uint8_t(is_claim ? 1 : 0), float(windows[i].score),
+                          windows[i].exp_index < result.exp_features.size() ? result.exp_features[windows[i].exp_index] : std::array<float, 8> {}};
           }
           std::fwrite(rows.data(), sizeof(Row), rows.size(), f);
           std::fclose(f);
@@ -3064,6 +3073,7 @@ namespace OpenMS::OpenDIA
           }
         }
       }
+      result.exp_features = {};
     }
     std::size_t at1 = 0;
     for (std::size_t i = 0; i < n; ++i) at1 += !lib.precursors[windows[i].precursor].decoy && windows[i].q_value <= 0.01;

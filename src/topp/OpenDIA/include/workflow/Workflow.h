@@ -310,6 +310,7 @@ namespace OpenMS::OpenDIA
     float network_score = CrossFitScorer::NOT_KEPT;  ///< Calibrated network score before the GBM rescore (diagnostic).
     double network_q_value = 1.0;                     ///< Pooled paired TDC q of network_score (diagnostic).
     std::uint16_t exp_prerank = 0;                    ///< Experiment: pre-score rank within the precursor (0 = not set).
+    std::uint32_t exp_index = 0;                      ///< Experiment: row in RunResult::exp_features (diag mode).
   };
 
   struct RunResult
@@ -319,6 +320,7 @@ namespace OpenMS::OpenDIA
     CalibrationResult calibration_result;
     std::string calibration_json;  ///< Written calibration.
     std::vector<RunWindow> windows;
+    std::vector<std::array<float, 8>> exp_features;  ///< Experiment: the 7 pre-score features and the pre-score (diag mode).
     /// Earlier-pass windows of the precursors whose cross-run result replaced them (mergeTransferred). Only the peptide
     /// and protein statistics read them (quantify); every output of the precursors uses windows.
     std::vector<RunWindow> superseded;
