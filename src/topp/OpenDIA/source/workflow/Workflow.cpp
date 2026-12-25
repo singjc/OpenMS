@@ -3018,6 +3018,52 @@ namespace OpenMS::OpenDIA
       };
       say("Window prune diag: pass=" + std::string(pass) + line("reported", all) + line("claimants", claim) + line("others", other) +
           line("fold0", fold0));
+      // Experiment: write all scored windows (precursor, pair, pre-score rank, decoy, claimant, score) for an offline replay.
+      if (const char* dir = std::getenv("OPENDIA_EXP_PRUNE_DUMP"); dir != nullptr && *dir)
+      {
+#pragma pack(push, 1)
+        struct Row
+        {
+          std::uint32_t precursor;
+          std::uint32_t pair;
+          std::uint16_t prerank;
+          std::uint8_t decoy;
+          std::uint8_t claim;
+          float score;
+        };
+#pragma pack(pop)
+        const std::string file = std::string(dir) + "/" + std::filesystem::path(path).stem().string() + "." + std::string(pass) + ".bin";
+        if (std::FILE* f = std::fopen(file.c_str(), "wb"))
+        {
+          std::vector<Row> rows(n);
+          for (std::size_t i = 0; i < n; ++i)
+          {
+            const auto pi = windows[i].precursor;
+            const bool is_claim = claim_rank != nullptr && 2 * pi + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * pi + 1]);
+            rows[i] = Row{pi, lib.precursors[pi].pair, windows[i].exp_prerank, std::uint8_t(lib.precursors[pi].decoy ? 1 : 0),
+                          std::uint8_t(is_claim ? 1 : 0), float(windows[i].score)};
+          }
+          std::fwrite(rows.data(), sizeof(Row), rows.size(), f);
+          std::fclose(f);
+          say("Window prune dump: " + file + " rows=" + std::to_string(n));
+        }
+        const std::string ids = std::string(dir) + "/library_ids.tsv";
+        if (!std::filesystem::exists(ids))
+        {
+          const std::string tmp = file + ".ids.tmp";
+          if (std::FILE* f = std::fopen(tmp.c_str(), "wb"))
+          {
+            for (std::size_t pi = 0; pi < lib.precursors.size(); ++pi)
+            {
+              const auto& id = lib.precursors[pi].id;
+              std::fprintf(f, "%zu\t%.*s\n", pi, int(id.size()), id.data());
+            }
+            std::fclose(f);
+            std::error_code ec;
+            std::filesystem::rename(tmp, ids, ec);
+          }
+        }
+      }
     }
     std::size_t at1 = 0;
     for (std::size_t i = 0; i < n; ++i) at1 += !lib.precursors[windows[i].precursor].decoy && windows[i].q_value <= 0.01;
