@@ -3029,7 +3029,7 @@ namespace OpenMS::OpenDIA
       if (const char* dir = std::getenv("OPENDIA_EXP_PRUNE_DUMP"); dir != nullptr && *dir)
       {
 #pragma pack(push, 1)
-        struct Row
+        struct Row2
         {
           std::uint32_t precursor;
           std::uint32_t pair;
@@ -3040,24 +3040,38 @@ namespace OpenMS::OpenDIA
           float raw;     // h' w of the window's fold model (all windows)
           float linear;  // z' w_z (selects the scored window of a precursor)
           std::uint8_t fold;
-          std::array<float, 8> feat;
+          std::array<float, 13> feat;
         };
 #pragma pack(pop)
         const std::string file = std::string(dir) + "/" + std::filesystem::path(path).stem().string() + "." + std::string(pass) + ".bin";
         if (std::FILE* f = std::fopen(file.c_str(), "wb"))
         {
-          std::vector<Row> rows(n);
+          std::vector<Row2> rows(n);
           for (std::size_t i = 0; i < n; ++i)
           {
             const auto pi = windows[i].precursor;
             const bool is_claim = claim_rank != nullptr && 2 * pi + 1 < claim_rank->size() && std::isfinite((*claim_rank)[2 * pi + 1]);
-            rows[i] = Row{pi, lib.precursors[pi].pair, windows[i].exp_prerank, std::uint8_t(lib.precursors[pi].decoy ? 1 : 0),
+            rows[i] = Row2{pi, lib.precursors[pi].pair, windows[i].exp_prerank, std::uint8_t(lib.precursors[pi].decoy ? 1 : 0),
                           std::uint8_t(is_claim ? 1 : 0), float(windows[i].score),
                           i < scored.raw_score.size() ? scored.raw_score[i] : NAN, i < scored.linear.size() ? scored.linear[i] : NAN,
                           lib.precursors[pi].fold,
-                          windows[i].exp_index < result.exp_features.size() ? result.exp_features[windows[i].exp_index] : std::array<float, 8> {}};
+                          [&]() {
+                            std::array<float, 13> feat{};
+                            if (windows[i].exp_index < result.exp_features.size())
+                              std::copy(result.exp_features[windows[i].exp_index].begin(), result.exp_features[windows[i].exp_index].end(), feat.begin());
+                            const auto& peak = windows[i].peak;
+                            const auto first = lib.fragment_offset[pi];
+                            const auto last = lib.fragment_offset[pi + 1];
+                            const float n_fragments = float(last - first);
+                            feat[8] = float(peak.peak_rank);
+                            feat[9] = float(peak.fwhm_seconds);
+                            feat[10] = float(peak.rt_end - peak.rt_start);
+                            feat[11] = n_fragments;
+                            feat[12] = n_fragments > 0.0f ? float(peak.transition_support) / n_fragments : 0.0f;
+                            return feat;
+                          }()};
           }
-          std::fwrite(rows.data(), sizeof(Row), rows.size(), f);
+          std::fwrite(rows.data(), sizeof(Row2), rows.size(), f);
           std::fclose(f);
           say("Window prune dump: " + file + " rows=" + std::to_string(n));
         }
