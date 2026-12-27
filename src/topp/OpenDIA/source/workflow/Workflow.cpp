@@ -145,6 +145,95 @@ namespace OpenMS::OpenDIA
 
     std::array<double, 7> diagFeatures(const Candidate& c, double rt_tolerance_s) { return features(c, rt_tolerance_s); }
 
+    std::optional<std::array<double, 7>> fitLogit(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank,
+                                                  double rt_tolerance_s, std::size_t& positives, std::size_t& negatives,
+                                                  std::size_t& iterations)
+    {
+      positives = negatives = iterations = 0;
+      if (claim_rank == nullptr) return std::nullopt;
+      const auto ff = fitFree(candidates, claim_rank, rt_tolerance_s);
+      if (!ff.valid) return std::nullopt;
+      const auto apex_of = [&](std::uint32_t pi)
+      { return 2 * std::size_t(pi) + 1 < claim_rank->size() ? (*claim_rank)[2 * std::size_t(pi) + 1] : NAN; };
+      // Best window per target claimant under the LDA score.
+      std::uint32_t max_p = 0;
+      for (const auto& c : candidates) max_p = std::max(max_p, c.precursor);
+      std::vector<std::int64_t> best(std::size_t(max_p) + 1, -1);
+      std::vector<double> best_score(std::size_t(max_p) + 1, -std::numeric_limits<double>::infinity());
+      std::vector<std::size_t> rows;
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+      {
+        const auto& c = candidates[i];
+        if (c.decoy || !std::isfinite(apex_of(c.precursor))) continue;
+        rows.push_back(i);
+        const auto f = features(c, rt_tolerance_s);
+        double s = 0.0;
+        for (std::size_t j = 0; j < N_FEATURES; ++j) s += ff.weights[j] * f[j];
+        if (s > best_score[c.precursor]) best_score[c.precursor] = s, best[c.precursor] = std::int64_t(i);
+      }
+      constexpr std::array<std::size_t, 3> COLS {0, 3, 6};  // coelution, log1p area, |rt error| / tolerance
+      constexpr std::size_t P = COLS.size() + 1;           // with intercept
+      const std::size_t n = rows.size();
+      std::vector<std::array<double, P>> x(n);
+      std::vector<double> y(n);
+      std::array<double, COLS.size()> mean {}, sd {};
+      for (std::size_t r = 0; r < n; ++r)
+      {
+        const auto& c = candidates[rows[r]];
+        const auto f = features(c, rt_tolerance_s);
+        for (std::size_t j = 0; j < COLS.size(); ++j) x[r][j] = f[COLS[j]], mean[j] += f[COLS[j]] / double(n);
+        x[r][COLS.size()] = 1.0;
+        y[r] = best[c.precursor] == std::int64_t(rows[r]) ? 1.0 : 0.0;
+        (y[r] > 0.0 ? positives : negatives) += 1;
+      }
+      if (positives < 2 || negatives < 2) return std::nullopt;
+      for (std::size_t r = 0; r < n; ++r) for (std::size_t j = 0; j < COLS.size(); ++j) sd[j] += std::pow(x[r][j] - mean[j], 2) / double(n);
+      for (auto& s : sd) s = s > 0.0 ? std::sqrt(s) : 1.0;
+      for (std::size_t r = 0; r < n; ++r) for (std::size_t j = 0; j < COLS.size(); ++j) x[r][j] = (x[r][j] - mean[j]) / sd[j];
+      // Newton steps on the log-likelihood; the tiny ridge only keeps the Hessian invertible.
+      std::array<double, P> w {};
+      for (iterations = 1; iterations <= 50; ++iterations)
+      {
+        double g[P] {}, h[P][P + 1] {};
+        for (std::size_t r = 0; r < n; ++r)
+        {
+          double eta = 0.0;
+          for (std::size_t j = 0; j < P; ++j) eta += w[j] * x[r][j];
+          const double q = 1.0 / (1.0 + std::exp(-std::clamp(eta, -30.0, 30.0)));
+          for (std::size_t j = 0; j < P; ++j)
+          {
+            g[j] += (q - y[r]) * x[r][j];
+            for (std::size_t k = 0; k < P; ++k) h[j][k] += q * (1.0 - q) * x[r][j] * x[r][k];
+          }
+        }
+        for (std::size_t j = 0; j < P; ++j) h[j][j] += 1e-6, h[j][P] = g[j] + (j + 1 < P ? 1e-6 * w[j] : 0.0);
+        for (std::size_t col = 0; col < P; ++col)
+        {
+          std::size_t pivot = col;
+          for (std::size_t r = col + 1; r < P; ++r) if (std::abs(h[r][col]) > std::abs(h[pivot][col])) pivot = r;
+          if (h[pivot][col] == 0.0) return std::nullopt;
+          for (std::size_t j = 0; j <= P; ++j) std::swap(h[col][j], h[pivot][j]);
+          for (std::size_t r = 0; r < P; ++r)
+          {
+            if (r == col) continue;
+            const double factor = h[r][col] / h[col][col];
+            for (std::size_t j = col; j <= P; ++j) h[r][j] -= factor * h[col][j];
+          }
+        }
+        double step_max = 0.0;
+        for (std::size_t j = 0; j < P; ++j)
+        {
+          const double step = h[j][P] / h[j][j];
+          w[j] -= step;
+          step_max = std::max(step_max, std::abs(step));
+        }
+        if (step_max < 1e-8) break;
+      }
+      std::array<double, 7> out {};
+      for (std::size_t j = 0; j < COLS.size(); ++j) out[COLS[j]] = w[j] / sd[j];
+      return out;
+    }
+
     FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s)
     {
       // Labels from the run survey only, no tuned distances: a window of a survey claimant (target) is a right peak
@@ -2201,6 +2290,8 @@ namespace OpenMS::OpenDIA
       }
       std::optional<std::array<double, 7>> fitted;
       if (prune_mode == "fit") fitted = WindowPrune::fit(input, claim_rank, rt_tolerance_s, train_pos, train_neg);
+      std::size_t logit_iterations = 0;
+      if (prune_mode == "logit") fitted = WindowPrune::fitLogit(input, claim_rank, rt_tolerance_s, train_pos, train_neg, logit_iterations);
       std::vector<std::size_t> kept;
       if (prune_mode == "free" || prune_mode == "free2" || prune_mode == "free3" || prune_mode == "diag")
       {
@@ -2252,13 +2343,14 @@ namespace OpenMS::OpenDIA
         }
       }
       else
-        kept = WindowPrune::keep(input, prune_k, prune_mode, prune_protect || prune_mode != "fit" ? claim_rank : nullptr,
+        kept = WindowPrune::keep(input, prune_k, prune_mode, prune_protect || (prune_mode != "fit" && prune_mode != "logit") ? claim_rank : nullptr,
                                  rt_tolerance_s, fitted, prune_margin, prune_k_min);
-      if (prune_mode == "fit")
+      if (prune_mode == "fit" || prune_mode == "logit")
       {
         std::string text;
         if (fitted) for (const double x : *fitted) text += (text.empty() ? "" : ",") + std::to_string(x);
-        say("Window prune fit: " + (fitted ? "weights=" + text : std::string("too few rows, fixed weights")) +
+        say("Window prune " + prune_mode + ": " + (fitted ? "weights=" + text : std::string("too few rows, fixed weights")) +
+            " iterations=" + std::to_string(logit_iterations) +
             " margin=" + std::to_string(prune_margin) + " k_min=" + std::to_string(prune_k_min) + " protect=" + (prune_protect ? "1" : "0"));
       }
       std::size_t survey_total = 0, survey_survived = 0;

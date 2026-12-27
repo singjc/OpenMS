@@ -61,6 +61,12 @@ namespace OpenMS::OpenDIA
     };
     FreeFit fitFree(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank, double rt_tolerance_s);
     std::array<double, 7> diagFeatures(const Candidate& c, double rt_tolerance_s);
+    /// Experiment: logistic regression (Newton, to convergence) on coelution, log1p area and |rt error| / tolerance.
+    /// Labels: windows of target survey claimants; the best window of the claimant under the fitFree LDA is the right
+    /// peak, its other windows are wrong peaks. Returns weights in the 7-feature layout (other features 0).
+    std::optional<std::array<double, 7>> fitLogit(const std::vector<Candidate>& candidates, const std::vector<double>* claim_rank,
+                                                  double rt_tolerance_s, std::size_t& positives, std::size_t& negatives,
+                                                  std::size_t& iterations);
     /// Per precursor, the windows in score order until their posterior sum (softmax of temperature * score) reaches coverage.
     std::vector<std::size_t> keepPosterior(const std::vector<Candidate>& candidates, const FreeFit& fit, double rt_tolerance_s,
                                            double coverage);
