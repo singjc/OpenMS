@@ -116,8 +116,17 @@ int main()
     o.threads = 4;
     b.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
     bool same = a.trees.size() == b.trees.size() && a.init == b.init;
-    for (std::size_t i = 0; same && i < n; ++i) same = a.predict(p.x.data() + i * p.d) == b.predict(p.x.data() + i * p.d);
-    check(same, "identical model for threads 1 and 4");
+    for (std::size_t t = 0; same && t < a.trees.size(); ++t)
+    {
+      same = a.trees[t].size() == b.trees[t].size();
+      for (std::size_t k = 0; same && k < a.trees[t].size(); ++k)
+      {
+        const auto& x = a.trees[t][k];
+        const auto& y = b.trees[t][k];
+        same = x.feature == y.feature && x.threshold == y.threshold && x.left == y.left && x.right == y.right && x.value == y.value;
+      }
+    }
+    check(same, "identical tree nodes for threads 1 and 4");
   }
 
   // (c) End-to-end gbmRescore on synthetic windows.
