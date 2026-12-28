@@ -386,6 +386,32 @@ int main()
     std::cout << "bench " << tr.size() << " x 49 threads " << o.threads << ": " << m.trees.size() << " trees in " << sec << " s\n";
   }
 
+  // Compact prediction must match the reference tree walk, including NaNs.
+  {
+    const std::size_t n = 4000, d = 9;
+    auto p = makeProblem(n, d, 31);
+    for (std::size_t i = 0; i < n; i += 37) p.x[i * d + 3] = std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::uint32_t> rows(n);
+    std::iota(rows.begin(), rows.end(), 0u);
+    HistGBM m;
+    HistGBM::Options o;
+    o.max_iter = 40;
+    o.threads = 2;
+    m.fit(p.x.data(), d, rows, {}, p.y, p.w, o);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      double reference = m.init;
+      for (const auto& tree : m.trees)
+      {
+        int k = 0;
+        while (tree[k].feature >= 0)
+          k = p.x[i * d + static_cast<std::size_t>(tree[k].feature)] < tree[k].threshold ? tree[k].left : tree[k].right;
+        reference += tree[k].value;
+      }
+      check(m.predict(p.x.data() + i * d) == reference, "compact prediction is bit-identical to reference tree walk");
+    }
+  }
+
   if (failures) std::cerr << failures << " failure(s)\n";
   else std::cout << "all OpenDIAGBM tests passed\n";
   return failures ? EXIT_FAILURE : EXIT_SUCCESS;

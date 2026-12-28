@@ -17,6 +17,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <cassert>
 
 namespace OpenMS::OpenDIA
 {
@@ -56,6 +57,56 @@ namespace OpenMS::OpenDIA
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
       return z ^ (z >> 31);
     }
+
+    std::uint8_t valueCode(const std::vector<float>& thresholds, float value)
+    {
+      if (std::isnan(value)) return 255;
+      const auto code = std::upper_bound(thresholds.begin(), thresholds.end(), value) - thresholds.begin();
+      assert(code <= 254);
+      return static_cast<std::uint8_t>(code);
+    }
+  }
+
+  void HistGBM::rebuildPredictCache(std::size_t d)
+  {
+    predict_nodes_.clear();
+    predict_bases_.clear();
+    predict_depths_.clear();
+    predict_values_.clear();
+    predict_bases_.reserve(trees.size());
+    predict_depths_.reserve(trees.size());
+    // B = 16 is the measured lockstep block size. It is not a model parameter.
+    for (const auto& tree : trees)
+    {
+      predict_bases_.push_back(static_cast<std::uint32_t>(predict_nodes_.size()));
+      std::vector<int> depth(tree.size(), 0);
+      int max_depth = 0;
+      for (std::size_t k = 0; k < tree.size(); ++k)
+      {
+        const auto& node = tree[k];
+        CompactNode compact;
+        if (node.feature >= 0)
+        {
+          compact.feature = static_cast<std::uint8_t>(node.feature);
+          const auto& thresholds = predict_thresholds_[static_cast<std::size_t>(node.feature)];
+          const auto code = std::lower_bound(thresholds.begin(), thresholds.end(), node.threshold) - thresholds.begin();
+          assert(code <= 254);
+          compact.split_code = static_cast<std::uint8_t>(code);
+          compact.left = static_cast<std::uint16_t>(node.left);
+          depth[static_cast<std::size_t>(node.left)] = depth[k] + 1;
+          depth[static_cast<std::size_t>(node.right)] = depth[k] + 1;
+          max_depth = std::max(max_depth, depth[k] + 1);
+        }
+        else
+        {
+          compact.left = static_cast<std::uint16_t>(k);
+        }
+        predict_nodes_.push_back(compact);
+        predict_values_.push_back(node.feature >= 0 ? 0.0 : node.value);
+      }
+      predict_depths_.push_back(static_cast<std::uint8_t>(max_depth));
+    }
+    (void)d;
   }
 
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
@@ -102,6 +153,8 @@ namespace OpenMS::OpenDIA
         }
       }
     }
+    // max_bins is clamped to 255, so each feature has at most 254 thresholds and codes fit in uint8.
+    predict_thresholds_ = thresholds;
     std::vector<std::uint8_t> bins(nt * d);
 #pragma omp parallel for num_threads(threads) schedule(static)
     for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(d); ++jj)
@@ -113,6 +166,15 @@ namespace OpenMS::OpenDIA
         const float val = x[static_cast<std::size_t>(train[i]) * d + j];
         bins[j * nt + i] = static_cast<std::uint8_t>(std::isnan(val) ? t.size() : std::upper_bound(t.begin(), t.end(), val) - t.begin());
       }
+    }
+    std::vector<std::uint8_t> valid_codes(valid.size() * d);
+#pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(d); ++jj)
+    {
+      const std::size_t j = static_cast<std::size_t>(jj);
+      const auto& t = thresholds[j];
+      for (std::size_t i = 0; i < valid.size(); ++i)
+        valid_codes[i * d + j] = valueCode(t, x[static_cast<std::size_t>(valid[i]) * d + j]);
     }
 
     // Init: weighted log-odds.
@@ -284,9 +346,14 @@ namespace OpenMS::OpenDIA
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(valid.size()); ++i)
         {
-          const float* row = x + static_cast<std::size_t>(valid[i]) * d;
+          const std::uint8_t* row = valid_codes.data() + static_cast<std::size_t>(i) * d;
           int k = 0;
-          while (t[k].feature >= 0) k = row[t[k].feature] < t[k].threshold ? t[k].left : t[k].right;
+          while (t[k].feature >= 0)
+          {
+            const std::size_t feature = static_cast<std::size_t>(t[k].feature);
+            const std::uint8_t split_code = static_cast<std::uint8_t>(std::lower_bound(thresholds[feature].begin(), thresholds[feature].end(), t[k].threshold) - thresholds[feature].begin());
+            k = row[feature] > split_code ? t[k].right : t[k].left;
+          }
           raw_valid[i] += t[k].value;
         }
         const double loss = validLoss();
@@ -298,10 +365,43 @@ namespace OpenMS::OpenDIA
         else if (++since_best >= o.patience) break;
       }
     }
+    rebuildPredictCache(d);
   }
 
   double HistGBM::predict(const float* row) const
   {
+    if (!predict_bases_.empty())
+    {
+      std::vector<std::uint8_t> codes(predict_thresholds_.size());
+      for (std::size_t j = 0; j < codes.size(); ++j) codes[j] = valueCode(predict_thresholds_[j], row[j]);
+      double z = init;
+      constexpr std::size_t B = 16;
+      std::size_t t0 = 0;
+      for (; t0 + B <= predict_bases_.size(); t0 += B)
+      {
+        std::uint32_t k[B] = {};
+        int max_depth = 0;
+        for (std::size_t b = 0; b < B; ++b) max_depth = std::max(max_depth, static_cast<int>(predict_depths_[t0 + b]));
+        for (int s = 0; s < max_depth; ++s)
+          for (std::size_t b = 0; b < B; ++b)
+          {
+            const auto& node = predict_nodes_[predict_bases_[t0 + b] + k[b]];
+            k[b] = node.left + (codes[node.feature] > node.split_code);
+          }
+        for (std::size_t b = 0; b < B; ++b) z += predict_values_[predict_bases_[t0 + b] + k[b]];
+      }
+      for (; t0 < predict_bases_.size(); ++t0)
+      {
+        std::uint32_t k = 0;
+        for (int s = 0; s < predict_depths_[t0]; ++s)
+        {
+          const auto& node = predict_nodes_[predict_bases_[t0] + k];
+          k = node.left + (codes[node.feature] > node.split_code);
+        }
+        z += predict_values_[predict_bases_[t0] + k];
+      }
+      return z;
+    }
     double z = init;
     for (const auto& t : trees)
     {
