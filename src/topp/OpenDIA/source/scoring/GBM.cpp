@@ -12,6 +12,7 @@
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -67,7 +68,7 @@ namespace OpenMS::OpenDIA
     }
   }
 
-  void HistGBM::rebuildPredictCache(std::size_t d)
+  void HistGBM::rebuildPredictCache()
   {
     predict_nodes_.clear();
     predict_bases_.clear();
@@ -115,6 +116,8 @@ namespace OpenMS::OpenDIA
     trees.clear();
     const std::size_t nt = train.size();
     if (nt == 0) throw RunDataError("HistGBM::fit: no training rows.");
+    // Feature ids are stored as uint8 values in the compact predictor.
+    if (d > 256) throw std::invalid_argument("HistGBM::fit: feature dimension exceeds uint8 predictor limit.");
     const int max_bins = std::clamp(o.max_bins, 2, 255);
     const int threads = std::max(1, o.threads);
 
@@ -182,6 +185,7 @@ namespace OpenMS::OpenDIA
     for (std::uint32_t r : train) (label[r] ? wp : wn) += weight[r];
     init = std::log(std::max(wp, EPS) / std::max(wn, EPS));
     std::vector<double> raw(nt, init), g(nt), h(nt), raw_valid(valid.size(), init), loss_valid(valid.size());
+    std::vector<std::vector<std::uint8_t>> validation_split_codes;
     std::vector<std::uint32_t> idx(nt), tmp(nt);
 
     const auto validLoss = [&, threads]()
@@ -266,6 +270,7 @@ namespace OpenMS::OpenDIA
       }
       std::iota(idx.begin(), idx.end(), 0u);
       std::vector<Node> tree(1);
+      std::vector<std::uint8_t> split_codes(1, 255);
       std::vector<Leaf> leaves(1);
       leaves[0].begin = 0;
       leaves[0].end = nt;
@@ -321,6 +326,7 @@ namespace OpenMS::OpenDIA
         node.threshold = thresholds[j][sb];
         node.left = static_cast<int>(tree.size());
         node.right = node.left + 1;
+        split_codes[parent.node] = static_cast<std::uint8_t>(sb);
         left.node = node.left;
         right.node = node.right;
         tree.emplace_back();
@@ -339,6 +345,7 @@ namespace OpenMS::OpenDIA
         for (std::size_t k = leaf.begin; k < leaf.end; ++k) raw[idx[k]] += v;
       }
       trees.push_back(std::move(tree));
+      validation_split_codes.push_back(std::move(split_codes));
       if (leaves.size() == 1) break;  // nothing left to split
       if (!valid.empty())
       {
@@ -348,11 +355,11 @@ namespace OpenMS::OpenDIA
         {
           const std::uint8_t* row = valid_codes.data() + static_cast<std::size_t>(i) * d;
           int k = 0;
+          const auto& split_codes = validation_split_codes.back();
           while (t[k].feature >= 0)
           {
             const std::size_t feature = static_cast<std::size_t>(t[k].feature);
-            const std::uint8_t split_code = static_cast<std::uint8_t>(std::lower_bound(thresholds[feature].begin(), thresholds[feature].end(), t[k].threshold) - thresholds[feature].begin());
-            k = row[feature] > split_code ? t[k].right : t[k].left;
+            k = row[feature] > split_codes[static_cast<std::size_t>(k)] ? t[k].right : t[k].left;
           }
           raw_valid[i] += t[k].value;
         }
@@ -365,15 +372,15 @@ namespace OpenMS::OpenDIA
         else if (++since_best >= o.patience) break;
       }
     }
-    rebuildPredictCache(d);
+    rebuildPredictCache();
   }
 
   double HistGBM::predict(const float* row) const
   {
     if (!predict_bases_.empty())
     {
-      std::vector<std::uint8_t> codes(predict_thresholds_.size());
-      for (std::size_t j = 0; j < codes.size(); ++j) codes[j] = valueCode(predict_thresholds_[j], row[j]);
+      std::array<std::uint8_t, 256> codes{};
+      for (std::size_t j = 0; j < predict_thresholds_.size(); ++j) codes[j] = valueCode(predict_thresholds_[j], row[j]);
       double z = init;
       constexpr std::size_t B = 16;
       std::size_t t0 = 0;

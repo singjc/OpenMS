@@ -397,7 +397,9 @@ int main()
     HistGBM::Options o;
     o.max_iter = 40;
     o.threads = 2;
-    m.fit(p.x.data(), d, rows, {}, p.y, p.w, o);
+    std::vector<std::uint32_t> valid(rows.begin(), rows.begin() + 400);
+    for (std::size_t i = 0; i < valid.size(); ++i) p.x[static_cast<std::size_t>(valid[i]) * d + 3] = std::numeric_limits<float>::quiet_NaN();
+    m.fit(p.x.data(), d, rows, valid, p.y, p.w, o);
     for (std::size_t i = 0; i < n; ++i)
     {
       double reference = m.init;

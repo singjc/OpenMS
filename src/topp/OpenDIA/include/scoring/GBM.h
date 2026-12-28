@@ -84,7 +84,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint8_t> predict_depths_;
     std::vector<double> predict_values_;
 
-    void rebuildPredictCache(std::size_t d);
+    void rebuildPredictCache();
   };
 
   /**
