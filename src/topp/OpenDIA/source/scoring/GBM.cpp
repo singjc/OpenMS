@@ -290,11 +290,9 @@ namespace OpenMS::OpenDIA
         Leaf parent = std::move(leaves[pick]);
         const int j = parent.split.feature, sb = parent.split.bin;
         const std::uint8_t* col = bins.data() + static_cast<std::size_t>(j) * nt;
-        // The cutoff was measured at about 4,096 rows on Astral. Smaller segments lose to OpenMP setup cost.
-        constexpr std::size_t PARALLEL_PARTITION_CUTOFF = 4096;
         const std::size_t count = parent.end - parent.begin;
         std::size_t nl = 0, nr = 0;
-        if (count < PARALLEL_PARTITION_CUTOFF || threads == 1)
+        if (threads == 1)
         {
           for (std::size_t k = parent.begin; k < parent.end; ++k)
           {
@@ -372,9 +370,26 @@ namespace OpenMS::OpenDIA
             }
           }
         }
-        std::copy_n(tmp.begin() + parent.begin, count, idx.begin() + parent.begin);
-        std::copy_n(tmp_g.begin() + parent.begin, count, g.begin() + parent.begin);
-        std::copy_n(tmp_h.begin() + parent.begin, count, h.begin() + parent.begin);
+        if (threads == 1)
+        {
+          std::copy_n(tmp.begin() + parent.begin, count, idx.begin() + parent.begin);
+          std::copy_n(tmp_g.begin() + parent.begin, count, g.begin() + parent.begin);
+          std::copy_n(tmp_h.begin() + parent.begin, count, h.begin() + parent.begin);
+        }
+        else
+        {
+          const std::size_t chunks = std::min<std::size_t>(static_cast<std::size_t>(threads), count);
+#pragma omp parallel for num_threads(threads) schedule(static)
+          for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(chunks); ++cc)
+          {
+            const std::size_t c = static_cast<std::size_t>(cc);
+            const std::size_t begin = parent.begin + count * c / chunks;
+            const std::size_t end = parent.begin + count * (c + 1) / chunks;
+            std::copy(tmp.begin() + begin, tmp.begin() + end, idx.begin() + begin);
+            std::copy(tmp_g.begin() + begin, tmp_g.begin() + end, g.begin() + begin);
+            std::copy(tmp_h.begin() + begin, tmp_h.begin() + end, h.begin() + begin);
+          }
+        }
         Leaf left, right;
         left.begin = parent.begin;
         left.end = right.begin = parent.begin + nl;
