@@ -330,6 +330,7 @@ namespace OpenMS::OpenDIA
         right.node = node.right;
         tree.emplace_back();
         tree.emplace_back();
+        split_codes.resize(tree.size(), 255);
         findSplit(left);
         findSplit(right);
         leaves[pick] = std::move(left);
