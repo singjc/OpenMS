@@ -259,6 +259,7 @@ namespace OpenMS::OpenDIA
 
     for (int it = 0; it < o.max_iter; ++it)
     {
+      std::iota(idx.begin(), idx.end(), 0u);
 #pragma omp parallel for num_threads(threads) schedule(static)
       for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(nt); ++ii)
       {
@@ -268,7 +269,6 @@ namespace OpenMS::OpenDIA
         g[i] = weight[r] * (p - (label[r] ? 1.0 : 0.0));
         h[i] = weight[r] * std::max(p * (1.0 - p), 1e-16);
       }
-      std::iota(idx.begin(), idx.end(), 0u);
       std::vector<Node> tree(1);
       std::vector<std::uint8_t> split_codes(1, 255);
       std::vector<Leaf> leaves(1);
