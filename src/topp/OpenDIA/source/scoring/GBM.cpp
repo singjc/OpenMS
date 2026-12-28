@@ -193,8 +193,10 @@ namespace OpenMS::OpenDIA
 
     for (int it = 0; it < o.max_iter; ++it)
     {
-      for (std::size_t i = 0; i < nt; ++i)
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(nt); ++ii)
       {
+        const std::size_t i = static_cast<std::size_t>(ii);
         const std::uint32_t r = train[i];
         const double p = 1.0 / (1.0 + std::exp(-raw[i]));
         g[i] = weight[r] * (p - (label[r] ? 1.0 : 0.0));
@@ -244,8 +246,10 @@ namespace OpenMS::OpenDIA
         Leaf& large = nl <= nr ? right : left;
         buildHist(small);
         large.hist = std::move(parent.hist);
-        for (std::size_t k = 0; k < large.hist.size(); ++k)
+#pragma omp parallel for num_threads(threads) schedule(static)
+        for (std::ptrdiff_t kk = 0; kk < static_cast<std::ptrdiff_t>(large.hist.size()); ++kk)
         {
+          const std::size_t k = static_cast<std::size_t>(kk);
           large.hist[k].g -= small.hist[k].g;
           large.hist[k].h -= small.hist[k].h;
           large.hist[k].n -= small.hist[k].n;
@@ -264,8 +268,10 @@ namespace OpenMS::OpenDIA
         leaves[pick] = std::move(left);
         leaves.insert(leaves.begin() + pick + 1, std::move(right));
       }
-      for (auto& leaf : leaves)
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t ll = 0; ll < static_cast<std::ptrdiff_t>(leaves.size()); ++ll)
       {
+        auto& leaf = leaves[static_cast<std::size_t>(ll)];
         const double v = -o.learning_rate * leaf.g / (leaf.h + o.l2 + EPS);
         tree[leaf.node].value = v;
         for (std::size_t k = leaf.begin; k < leaf.end; ++k) raw[idx[k]] += v;
