@@ -76,7 +76,8 @@ namespace OpenMS::OpenDIA
     predict_values_.clear();
     predict_bases_.reserve(trees.size());
     predict_depths_.reserve(trees.size());
-    // B = 16 is the measured lockstep block size. It is not a model parameter.
+    // B = 8 trees in lockstep (HistGBM::predict) was faster than 16 in a measurement (2M rows, 300 trees, 51 features).
+    // It is not a model parameter.
     for (const auto& tree : trees)
     {
       predict_bases_.push_back(static_cast<std::uint32_t>(predict_nodes_.size()));
@@ -475,30 +476,34 @@ namespace OpenMS::OpenDIA
       std::array<std::uint8_t, 256> codes{};
       for (std::size_t j = 0; j < predict_thresholds_.size(); ++j) codes[j] = valueCode(predict_thresholds_[j], row[j]);
       double z = init;
-      constexpr std::size_t B = 16;
+      constexpr std::size_t B = 8;
+      const CompactNode* nodes = predict_nodes_.data();
+      const std::uint32_t* bases = predict_bases_.data();
+      const std::uint8_t* depths = predict_depths_.data();
+      const double* values = predict_values_.data();
       std::size_t t0 = 0;
       for (; t0 + B <= predict_bases_.size(); t0 += B)
       {
         std::uint32_t k[B] = {};
         int max_depth = 0;
-        for (std::size_t b = 0; b < B; ++b) max_depth = std::max(max_depth, static_cast<int>(predict_depths_[t0 + b]));
+        for (std::size_t b = 0; b < B; ++b) max_depth = std::max(max_depth, static_cast<int>(depths[t0 + b]));
         for (int s = 0; s < max_depth; ++s)
           for (std::size_t b = 0; b < B; ++b)
           {
-            const auto& node = predict_nodes_[predict_bases_[t0 + b] + k[b]];
+            const auto& node = nodes[bases[t0 + b] + k[b]];
             k[b] = node.left + (codes[node.feature] > node.split_code);
           }
-        for (std::size_t b = 0; b < B; ++b) z += predict_values_[predict_bases_[t0 + b] + k[b]];
+        for (std::size_t b = 0; b < B; ++b) z += values[bases[t0 + b] + k[b]];
       }
       for (; t0 < predict_bases_.size(); ++t0)
       {
         std::uint32_t k = 0;
-        for (int s = 0; s < predict_depths_[t0]; ++s)
+        for (int s = 0; s < depths[t0]; ++s)
         {
-          const auto& node = predict_nodes_[predict_bases_[t0] + k];
+          const auto& node = nodes[bases[t0] + k];
           k = node.left + (codes[node.feature] > node.split_code);
         }
-        z += predict_values_[predict_bases_[t0] + k];
+        z += values[bases[t0] + k];
       }
       return z;
     }
