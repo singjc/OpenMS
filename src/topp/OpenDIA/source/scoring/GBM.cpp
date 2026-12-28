@@ -107,7 +107,6 @@ namespace OpenMS::OpenDIA
       }
       predict_depths_.push_back(static_cast<std::uint8_t>(max_depth));
     }
-    (void)d;
   }
 
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
