@@ -22,4 +22,4 @@ The stage boundaries and causes above are verified from `mem.txt` stage CPU summ
 
 The final-library and prefilter spans are confirmed to use ordered visitors and ordered Parquet writers. Parallelizing their output directly would change row-group or row order and could change the required byte-identical Parquet files. No code change is made in this mapping step.
 
-Perf report output from the Codon `perf.data` files is being collected by Slurm job 63400711. It is required to refine symbol-level attribution before an optimization is selected.
+Perf report output from the Codon `perf.data` files was attempted with `--time` windows derived from `mem.txt`. The files have a zero data-size field and `perf report` rejects them as incomplete. The available completed report still identifies `MlasGemmFloatKernelAvx512F` as the dominant symbol. The stage-level mapping remains valid.
