@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <malloc.h>
 #include <common/Median.h>
 #include <common/Random.h>
 #include <common/ResidueLetters.h>
@@ -383,6 +384,16 @@ namespace OpenMS::OpenDIA
       SysInfo::getProcessMemoryConsumption(now);
       SysInfo::getProcessPeakMemoryConsumption(peak);
       return " rss_mb=" + std::to_string(now / 1024) + " peak_mb=" + std::to_string(peak / 1024);
+    }
+
+    /// DIAGNOSTIC (not for a PR): process RSS, heap bytes in use and free heap bytes that malloc keeps.
+    std::string heapNote(const char* at)
+    {
+      const auto m = mallinfo2();
+      std::size_t now = 0;
+      SysInfo::getProcessMemoryConsumption(now);
+      return std::string(" ") + at + ":rss=" + std::to_string(now / 1024) + ",used=" + std::to_string((m.uordblks + m.hblkhd) >> 20) +
+             ",free=" + std::to_string(m.fordblks >> 20);
     }
 
     std::string unmodified(const std::string& sequence)
@@ -2209,6 +2220,7 @@ namespace OpenMS::OpenDIA
       double consume_s = 0.0, interference_s = 0.0;
       InterferenceResolver::Statistics interference;
       std::string io;
+      std::string mem;  ///< DIAGNOSTIC: heapNote() at the steps of the group.
       std::vector<std::pair<double, double>> isolation;  ///< Isolation windows seen (single group only).
     };
     std::vector<GroupStats> group_stats(group_count);
@@ -2216,6 +2228,7 @@ namespace OpenMS::OpenDIA
     const auto extract_group = [&](std::size_t gi, GroupStats& st)
     {
       const auto& members = group_members[gi];
+      st.mem += heapNote("start");
       // Group-local precursors, first seen in window order.
       std::vector<std::uint32_t> group_local(local_precursors.size(), UINT32_MAX), group_precursors;
       for (const auto i : members)
@@ -2364,7 +2377,9 @@ namespace OpenMS::OpenDIA
           const auto isolation = grids.isolationIndices();
           for (std::size_t k = 0; k < rp.size(); ++k) rp[k].isolation = isolation[k];
         }
+        st.mem += heapNote("replayed");
       }
+      st.mem += heapNote("collectors_freed");
       // Interference within the group: every window's partners share its isolation window, which lies in this group.
       // Window and precursor order are those of the run restricted to the group, so the features are unchanged. With claim
       // competition both feature sets come from one partner search.
@@ -2398,6 +2413,7 @@ namespace OpenMS::OpenDIA
         for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
           interference[members[j] * InterferenceResolver::FEATURES + k] = group_interference[j * InterferenceResolver::FEATURES + k];
       st.interference_s = seconds(t_i);
+      st.mem += heapNote("interference");
     };
     {
       std::vector<std::exception_ptr> errors(group_count);
@@ -2469,6 +2485,7 @@ namespace OpenMS::OpenDIA
     {
       extract_io = group_stats[0].io;
     }
+    for (std::size_t g = 0; g < group_stats.size(); ++g) say("Extraction group " + std::to_string(g) + " windows=" + std::to_string(group_members[g].size()) + group_stats[g].mem);
     say("Extraction: windows=" + std::to_string(n) + " precursors=" + std::to_string(local_precursors.size()) +
         " isolation_windows=" + std::to_string(isolation_keys.size()) + " peak_open_grids=" + std::to_string(peak_open) +
         " peak_held_tensors=" + std::to_string(peak_held) + " (max per group)" +
