@@ -328,6 +328,8 @@ namespace OpenMS::OpenDIA
       // Fragments of each precursor sorted by m/z, and the log(m/z) index bin of each sorted fragment.
       std::vector<SortedFragments> sorted(precursors.size());
       std::vector<std::array<std::int64_t, K>> fragment_bin(precursors.size());
+      std::vector<std::array<std::int64_t, K>> query_first_bin(precursors.size());
+      std::vector<std::array<std::int64_t, K>> query_last_bin(precursors.size());
 #pragma omp parallel for num_threads(threads) schedule(static)
       for (std::ptrdiff_t p = 0; p < np; ++p) sorted[p] = sortFragments(precursors[p]);
       // Only precursors of windows in an isolation window go into the index and need bin keys.
@@ -357,7 +359,19 @@ namespace OpenMS::OpenDIA
           fragment_bin[p][k] = static_cast<std::int64_t>(std::floor(std::log(sorted[p].mz[k]) / bin_width));
       }
 
-      // Windows of linked isolation windows sorted by rt_start (groups of one isolation window). Each window computes its
+      // Precompute the query bin range for every sorted fragment. The range depends only on the precursor and the
+      // tolerance, so the hot window scan does not repeat logarithms for every window.
+      for (std::size_t p = 0; p < precursors.size(); ++p)
+      {
+        for (std::size_t k = 0; k < sorted[p].count; ++k)
+        {
+          const double l = std::log(sorted[p].mz[k]);
+          query_first_bin[p][k] = static_cast<std::int64_t>(std::floor((l + lo_shift) / bin_width)) - 1;
+          query_last_bin[p][k] = static_cast<std::int64_t>(std::floor((l + hi_shift) / bin_width)) + 1;
+        }
+      }
+
+      // Windows of linked isolation windows sorted by rt_start
       // own features from its partners, so results are written by exactly one iteration and do not depend on the thread
       // count or schedule. The windows are bucketed by isolation window (in window order), then each bucket is sorted by
       // (rt_start, window index): the order of one sort by (isolation window, rt_start, window index). The buckets are the
@@ -579,13 +593,11 @@ namespace OpenMS::OpenDIA
             // Claim filter of a: b claims when rank[b] > own[a] and family[b] != family[a].
             const double own_a = filtered ? (*claims->own)[ai] : 0.0;
             const std::uint64_t family_a = filtered ? (*claims->family)[ai] : 0;
-            for (std::size_t f = 0; f < K; ++f)
+            const SortedFragments& sa = sorted[a.precursor];
+            for (std::size_t f = 0; f < sa.count; ++f)
             {
-              const double mz = pa.fragment_mz[f];
-              if (!(mz > 0.0) || !std::isfinite(mz)) continue;  // absent, or matches nothing (see sortFragments)
-              const double l = std::log(mz);
-              const auto first_bin = static_cast<std::int64_t>(std::floor((l + lo_shift) / bin_width)) - 1;
-              const auto last_bin = static_cast<std::int64_t>(std::floor((l + hi_shift) / bin_width)) + 1;
+              const auto first_bin = query_first_bin[a.precursor][f];
+              const auto last_bin = query_last_bin[a.precursor][f];
               for (std::int64_t bin = std::max(first_bin, bin_min); bin <= std::min(last_bin, bin_max); ++bin)
               {
                 const std::size_t e0 = bin_offset[static_cast<std::size_t>(bin - bin_min)];
