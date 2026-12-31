@@ -260,7 +260,8 @@ namespace OpenMS::OpenDIA
       its default (zeros and the plain library cosine).
     */
     void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
-                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n,
+                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds, double observed_cosine,
+                       std::vector<Claim>& claims, float* o, Counts& n,
                        std::unordered_map<std::uint64_t, SharedCache>& shared_cache)
     {
       claims.clear();
@@ -331,7 +332,7 @@ namespace OpenMS::OpenDIA
         explained += e;
       }
       const double c_res = sqrtCosine(residual, pa.library);
-      const double c_obs = sqrtCosine(a.core_area, pa.library);
+      const double c_obs = observed_cosine;
       o[0] = static_cast<float>(observed > 0.0 ? explained / std::max(observed, 1e-12) : 0.0);
       o[1] = static_cast<float>(c_res);
       o[2] = static_cast<float>(c_res - c_obs);
@@ -461,6 +462,9 @@ namespace OpenMS::OpenDIA
         });
       }
 
+      std::vector<double> observed_cosine(n);
+      for (std::size_t i = 0; i < n; ++i)
+        observed_cosine[i] = sqrtCosine(windows[i].core_area, precursors[windows[i].precursor].library);
       // Windows without an isolation window, or without a claimant, keep zeros and the plain library cosine.
       for (std::vector<float>* out : {plain, filtered})
       {
@@ -469,7 +473,7 @@ namespace OpenMS::OpenDIA
         float* o = out->data();
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i)
-          o[i * Resolver::FEATURES + 1] = static_cast<float>(sqrtCosine(windows[i].core_area, precursors[windows[i].precursor].library));
+          o[i * Resolver::FEATURES + 1] = static_cast<float>(observed_cosine[static_cast<std::size_t>(i)]);
       }
       Counts total;
       std::size_t scanned_total = 0, accepted_total = 0;
@@ -676,13 +680,15 @@ namespace OpenMS::OpenDIA
             for (const std::uint32_t q : seen_window) seen[q] = 0;
             if (plain)
             {
-              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds,
+                            observed_cosine[ai], claim_buffer,
                             plain->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, counts, shared_cache);
               red_plain.clear(local_pid);
             }
             if (filtered)
             {
-              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds,
+                            observed_cosine[ai], claim_buffer,
                             filtered->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, plain ? ignored : counts, shared_cache);
               red_filtered.clear(local_pid);
             }
