@@ -75,22 +75,21 @@ namespace OpenMS::OpenDIA
       bool any = false;
       // Only the sb.count sorted positions take part. Unused positions hold m/z 0, which can pass the test when tol x m
       // rounds to m (a subnormal m), so the mask drops them.
-      const std::uint32_t valid = (1U << sb.count) - 1U;
+      std::size_t lo = 0, hi = 0;
       for (std::size_t ia = 0; ia < sa.count; ++ia)
       {
         const double m = sa.mz[ia];
         const double half = tol * m;
-        std::uint8_t hit[K];
-        for (std::size_t p = 0; p < K; ++p) hit[p] = std::abs(m - sb.mz[p]) <= half;  // exact form of the reference test
-        std::uint32_t mask = 0;
-        for (std::size_t p = 0; p < K; ++p) mask |= static_cast<std::uint32_t>(hit[p]) << p;
-        mask &= valid;
-        if (mask == 0) continue;
+        while (lo < sb.count && sb.mz[lo] < m - half) ++lo;
+        if (hi < lo) hi = lo;
+        while (hi < sb.count && sb.mz[hi] <= m + half) ++hi;
+        if (lo == hi) continue;
         any = true;
         const auto i = static_cast<std::int8_t>(sa.slot[ia]);
-        for (; mask != 0; mask &= mask - 1)
+        for (std::size_t p = lo; p < hi; ++p)
         {
-          const auto j = static_cast<std::int8_t>(sb.slot[static_cast<std::size_t>(std::countr_zero(mask))]);
+          if (std::abs(m - sb.mz[p]) > half) continue;
+          const auto j = static_cast<std::int8_t>(sb.slot[p]);
           if (a_to_b[i] < 0 || j < a_to_b[i]) a_to_b[i] = j;
           if (b_to_a[j] < 0 || i < b_to_a[j]) b_to_a[j] = i;
         }
