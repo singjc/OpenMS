@@ -968,8 +968,6 @@ protected:
         store->fulfil(path, nullptr);
       }
     };
-    std::size_t first_pool_rss_kb = 0;
-    SysInfo::getProcessMemoryConsumption(first_pool_rss_kb);
     const auto failures = OpenDIA::RunPool::run(sizes, pool, pooled(
       [&](std::size_t r) { return "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r); },
       [&](std::size_t r, int threads, const Say& say)
@@ -1124,9 +1122,15 @@ protected:
         ~SpillPrefetchAtExit() { if (thread.joinable()) thread.join(); }
       } spill_prefetch_at_exit{spill_prefetch};
       OpenDIA::RunPool::Options cross_pool = pool;
-      const int cross_parallel = std::max(1, std::min<int>(4, std::min<int>(cross_sizes.size(), pool.threads / 4)));
+      // Four runs at four threads fill a 16-thread job without starving each pass. The limit prevents more runs on larger jobs.
+      constexpr int MAX_CROSS_RUNS = 4;
+      const int cross_parallel = std::max(1, std::min<int>(MAX_CROSS_RUNS, std::min<int>(cross_sizes.size(), pool.threads / 4)));
       cross_pool.parallel_runs = cross_parallel;
-      const double first_peak_gb = (first_pool_rss_kb + run_memory.transient_kb) / (1024.0 * 1024.0);
+      std::size_t cross_rss_kb = 0;
+      SysInfo::getProcessMemoryConsumption(cross_rss_kb);
+      // RunPool reports the measured rise above the process before the first pass. Admit only the measured equivalent
+      // rise per concurrent pass. This keeps the projected cross-run peak at or below the first-pass RSS bound.
+      const double first_peak_gb = (cross_rss_kb + run_memory.transient_kb) / (1024.0 * 1024.0);
       if (first_peak_gb > 0.0) cross_pool.memory_limit_gb = first_peak_gb;
       logInfo_("Cross-run pool: parallel_runs=" + std::to_string(cross_parallel) + " memory_limit_gb=" +
                std::to_string(cross_pool.memory_limit_gb));
