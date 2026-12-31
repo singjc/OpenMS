@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -816,6 +817,16 @@ namespace OpenMS::OpenDIA
       if (s.row >= n) throw std::invalid_argument("CrossFitScorer: seed row out of range.");
 
     Result res;
+    auto experimentInt = [](const char* name, int value)
+    {
+      if (const char* text = std::getenv(name); text && *text) return std::max(1, std::atoi(text));
+      return value;
+    };
+    auto experimentSize = [](const char* name, std::size_t value)
+    {
+      if (const char* text = std::getenv(name); text && *text) return static_cast<std::size_t>(std::max(1, std::atoi(text)));
+      return value;
+    };
     const auto say = [&](const std::string& line)
     {
       res.log.push_back(line);
@@ -833,6 +844,11 @@ namespace OpenMS::OpenDIA
     {
       CrossFitScorer::Options fo = o;
       fo.threads = threads;
+      fo.max_epochs = experimentInt("OPENDIA_EXP_SCORER_EPOCHS", fo.max_epochs);
+      fo.steps_per_epoch = experimentInt("OPENDIA_EXP_SCORER_STEPS", fo.steps_per_epoch);
+      fo.batch_negative = experimentSize("OPENDIA_EXP_SCORER_BATCH_NEGATIVE", fo.batch_negative);
+      fo.patience = experimentInt("OPENDIA_EXP_SCORER_PATIENCE", fo.patience);
+      fo.max_extra_rounds = experimentSize("OPENDIA_EXP_SCORER_MAX_EXTRA_ROUNDS", fo.max_extra_rounds);
       std::vector<float> round_score(n, 0.0f);
       std::vector<std::uint32_t> train, test;
       for (std::uint32_t r = 0; r < n; ++r) (in.fold[r] == k ? test : train).push_back(r);
@@ -865,9 +881,11 @@ namespace OpenMS::OpenDIA
         label.push_back(s.positive);
         valid.push_back(s.group_hash % 100 < o.validation_percent);
       }
+      const auto fit_start = std::chrono::steady_clock::now();
       Fit model = fit(source, rows, label, valid, o.seed + 100 + k, fo);
+      const double fit_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fit_start).count();
       std::string line = "fold " + std::to_string(k) + ": r0 " + std::to_string(rows.size()) + " " + std::to_string(model.epochs) +
-                         " ep crit " + std::to_string(model.criterion);
+                         " ep " + std::to_string(fit_seconds) + " s crit " + std::to_string(model.criterion);
       std::size_t last_positives = 0;
       for (std::size_t r = 0, rounds = o.self_q.empty() ? 0 : o.self_q.size() + o.max_extra_rounds; r < rounds; ++r)
       {
@@ -911,9 +929,12 @@ namespace OpenMS::OpenDIA
         for (std::uint32_t row : rows) valid.push_back(in.pair_hash[row] % 100 < o.validation_percent);
         // A round with no training or validation positives (a weak run) has nothing to learn from: the fold keeps its
         // current model and stops self-training, so the run reports what that model finds instead of failing.
+        const auto fit_start = std::chrono::steady_clock::now();
+        double fit_seconds = 0.0;
         try
         {
           model = fit(source, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo);
+          fit_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fit_start).count();
         }
         catch (const RunDataError& error)
         {
@@ -921,7 +942,7 @@ namespace OpenMS::OpenDIA
           break;
         }
         line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + " neg " + std::to_string(rows.size() - positives) +
-                " " + std::to_string(model.epochs) + " ep crit " + std::to_string(model.criterion);
+                " " + std::to_string(model.epochs) + " ep " + std::to_string(fit_seconds) + " s crit " + std::to_string(model.criterion);
       }
       scoreRows(model, source, test, raw, &linear, threads);
       fold_lines[k] = std::move(line);
