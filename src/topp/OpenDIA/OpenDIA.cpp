@@ -35,6 +35,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -990,20 +991,25 @@ protected:
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
-        OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
-                                         out_dir + "/" + name + ".calibration.parquet");
-        result.calibration_result = {};  // The rows are written: free them.
-        // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
-        if (!cross_pass) writeRun(name, result, seconds, threads, say);
-        // Until then they wait on disk, so that the memory of this run (which the pool sets aside for every waiting run)
-        // does not hold them.
+        std::future<void> calibration_write;
+        if (!result.calibration_result.empty())
+        {
+          calibration_write = std::async(std::launch::async, [&result, &file_name, &out_dir, &name, r]()
+          {
+            OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                             out_dir + "/" + name + ".calibration.parquet");
+          });
+        }
         else
         {
-          // result.superseded is empty here: only the cross-run pass fills it.
+          OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                           out_dir + "/" + name + ".calibration.parquet");
+        }
+        if (cross_pass)
+        {
+          // Overlap the low-core calibration write with the spill writes below.
           if (window_spills[r].write(spill_dir, name, result.windows, ".windows"))
           {
-            // No change to the IPF indices: read() restores every window at its earlier position before the cross-run
-            // pass, and nothing reads the IPF indices before that.
             OpenDIA::compactWindows(result.windows);
             say("Windows: " + std::to_string(window_spills[r].bytes()) + " bytes written");
           }
@@ -1018,6 +1024,11 @@ protected:
           else
             say("Feature matrix: kept in memory (" + feature_spills[r].reason() + ")");
         }
+        if (calibration_write.valid()) calibration_write.get();
+        result.calibration_result = {};  // The rows are written: free them.
+        // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
+        if (!cross_pass) writeRun(name, result, seconds, threads, say);
+        // The spill writes above completed before the calibration sidecar is released.
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
         return seconds;
