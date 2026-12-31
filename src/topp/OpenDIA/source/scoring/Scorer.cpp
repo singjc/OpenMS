@@ -827,6 +827,7 @@ namespace OpenMS::OpenDIA
       if (const char* text = std::getenv(name); text && *text) return static_cast<std::size_t>(std::max(1, std::atoi(text)));
       return value;
     };
+    const bool log_timers = std::getenv("OPENDIA_EXP_SCORER_TIMERS") != nullptr;
     const auto say = [&](const std::string& line)
     {
       res.log.push_back(line);
@@ -885,7 +886,7 @@ namespace OpenMS::OpenDIA
       Fit model = fit(source, rows, label, valid, o.seed + 100 + k, fo);
       const double fit_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fit_start).count();
       std::string line = "fold " + std::to_string(k) + ": r0 " + std::to_string(rows.size()) + " " + std::to_string(model.epochs) +
-                         " ep " + std::to_string(fit_seconds) + " s crit " + std::to_string(model.criterion);
+                         " ep" + (log_timers ? " " + std::to_string(fit_seconds) + " s" : "") + " crit " + std::to_string(model.criterion);
       std::size_t last_positives = 0;
       for (std::size_t r = 0, rounds = o.self_q.empty() ? 0 : o.self_q.size() + o.max_extra_rounds; r < rounds; ++r)
       {
@@ -942,7 +943,7 @@ namespace OpenMS::OpenDIA
           break;
         }
         line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + " neg " + std::to_string(rows.size() - positives) +
-                " " + std::to_string(model.epochs) + " ep " + std::to_string(fit_seconds) + " s crit " + std::to_string(model.criterion);
+                " " + std::to_string(model.epochs) + " ep" + (log_timers ? " " + std::to_string(fit_seconds) + " s" : "") + " crit " + std::to_string(model.criterion);
       }
       scoreRows(model, source, test, raw, &linear, threads);
       fold_lines[k] = std::move(line);
