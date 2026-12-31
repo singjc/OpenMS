@@ -7,7 +7,6 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
-#include <malloc.h>
 #include <common/Median.h>
 #include <common/Random.h>
 #include <common/ResidueLetters.h>
@@ -54,6 +53,9 @@
 
 #ifdef _OPENMP
 #include <omp.h>
+#if defined(__GLIBC__)
+  #include <malloc.h> // malloc_trim
+#endif
 #endif
 
 namespace OpenMS::OpenDIA
@@ -415,6 +417,14 @@ namespace OpenMS::OpenDIA
       const std::uint64_t used = system_bytes > free_bytes ? system_bytes - free_bytes + mmap_bytes : mmap_bytes;
       return std::string(" ") + at + ":rss=" + std::to_string(now / 1024) + ",used=" + std::to_string(used >> 20) +
              ",free=" + std::to_string(free_bytes >> 20);
+    }
+
+    /// Gives freed heap memory back to the system: glibc keeps it in the arenas of the threads otherwise.
+    void releaseFreedMemory()
+    {
+#if defined(__GLIBC__)
+      malloc_trim(0);
+#endif
     }
 
     std::string unmodified(const std::string& sequence)
@@ -2453,6 +2463,9 @@ namespace OpenMS::OpenDIA
             errors[g] = std::current_exception();
             failed = true;
           }
+          // The collectors of a group come from the arena of its thread, and glibc keeps their memory after they end
+          // (codon low FAIMS: 8.4-10.8 GB free in the arenas during extraction). Give it back before the next group.
+          releaseFreedMemory();
         }
       };
       if (parallel == 1)
