@@ -991,20 +991,11 @@ protected:
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
-        std::future<void> calibration_write;
-        if (!result.calibration_result.empty())
-        {
-          calibration_write = std::async(std::launch::async, [&result, &file_name, &out_dir, &name, r]()
-          {
-            OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
-                                             out_dir + "/" + name + ".calibration.parquet");
-          });
-        }
-        else
+        const auto calibration_write = std::async(std::launch::async, [&result, &file_name, &out_dir, &name, r]()
         {
           OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
                                            out_dir + "/" + name + ".calibration.parquet");
-        }
+        });
         if (cross_pass)
         {
           // Overlap the low-core calibration write with the spill writes below.
@@ -1024,7 +1015,7 @@ protected:
           else
             say("Feature matrix: kept in memory (" + feature_spills[r].reason() + ")");
         }
-        if (calibration_write.valid()) calibration_write.get();
+        calibration_write.get();
         result.calibration_result = {};  // The rows are written: free them.
         // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
         if (!cross_pass) writeRun(name, result, seconds, threads, say);
