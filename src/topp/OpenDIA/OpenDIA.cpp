@@ -1100,12 +1100,44 @@ protected:
       const auto cross_header = [&](std::size_t k)
       { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
                file_name(analyzed_index[k]); };
+      std::mutex spill_prefetch_mutex;
+      std::thread spill_prefetch;
+      std::optional<std::size_t> spill_prefetch_target;
+      const auto join_spill_prefetch = [&](std::size_t target)
+      {
+        std::lock_guard<std::mutex> lock(spill_prefetch_mutex);
+        if (spill_prefetch_target != target) return;
+        if (spill_prefetch.joinable()) spill_prefetch.join();
+        spill_prefetch_target.reset();
+      };
+      const auto start_spill_prefetch = [&](std::size_t target)
+      {
+        std::lock_guard<std::mutex> lock(spill_prefetch_mutex);
+        if (spill_prefetch.joinable() || target >= results.size()) return;
+        const std::size_t source = analyzed_index[target];
+        if (!feature_spills[source].path().empty() || window_spills[source].spilled())
+        {
+          spill_prefetch_target = target;
+          spill_prefetch = std::thread([&, source]()
+          {
+            feature_spills[source].prefetch();
+            window_spills[source].prefetch();
+          });
+        }
+      };
+      struct SpillPrefetchAtExit
+      {
+        std::thread& thread;
+        ~SpillPrefetchAtExit() { if (thread.joinable()) thread.join(); }
+      } spill_prefetch_at_exit{spill_prefetch};
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         cross_header,
         [&](std::size_t k, int threads, const Say& say)
         {
           const std::string name = stem_(analyzed[k]);
           const auto start = std::chrono::steady_clock::now();
+          join_spill_prefetch(k);
+          start_spill_prefetch(k + 1);
           const OpenDIA::CrossRunRT cross = aligner.forRun(k);
           std::string bins;
           for (std::size_t b = 0; b < cross.bins.size(); ++b)
