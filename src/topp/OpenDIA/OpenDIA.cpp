@@ -991,7 +991,7 @@ protected:
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
-        const auto calibration_write = std::async(std::launch::async, [&result, &file_name, &out_dir, &name, r]()
+        auto calibration_write = std::async(std::launch::async, [&result, &file_name, &out_dir, &name, r]()
         {
           OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
                                            out_dir + "/" + name + ".calibration.parquet");
