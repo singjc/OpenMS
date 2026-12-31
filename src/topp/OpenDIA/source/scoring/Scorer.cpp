@@ -670,7 +670,8 @@ namespace OpenMS::OpenDIA
 
     /// Adam on -objective with early stopping on the validation objective; final readout on the training rows.
     Fit fit(const StandardizedRows& source, const std::vector<std::uint32_t>& rows, const std::vector<std::uint8_t>& label,
-            const std::vector<bool>& valid, std::uint64_t seed, const CrossFitScorer::Options& o)
+            const std::vector<bool>& valid, std::uint64_t seed, const CrossFitScorer::Options& o,
+            const std::vector<double>* initial = nullptr)
     {
       // Index the compact table in selection order, including repeated seeds. The shuffles therefore draw
       // exactly the same examples in the same order as with the original window indices.
@@ -694,6 +695,7 @@ namespace OpenMS::OpenDIA
       }
       Random rng(seed * 0x9e3779b97f4a7c15ULL + 1);
       Fit f{WhitenedNetwork(d, o.hidden, o.embed, rng.next()), {}, 0, 0.0};
+      if (initial && initial->size() == f.net.parameters().size()) f.net.parameters() = *initial;
       const std::size_t size = f.net.parameters().size(), k = f.net.outputs();
       std::vector<double> m(size, 0.0), v(size, 0.0), g, best_state;
       const double b1 = 0.9, b2 = 0.999, eps = 1e-8;
@@ -827,6 +829,7 @@ namespace OpenMS::OpenDIA
       if (const char* text = std::getenv(name); text && *text) return static_cast<std::size_t>(std::max(1, std::atoi(text)));
       return value;
     };
+    const bool warm_start = std::getenv("OPENDIA_EXP_SCORER_WARM_START") != nullptr;
     const bool log_timers = std::getenv("OPENDIA_EXP_SCORER_TIMERS") != nullptr;
     const auto say = [&](const std::string& line)
     {
@@ -934,7 +937,7 @@ namespace OpenMS::OpenDIA
         double fit_seconds = 0.0;
         try
         {
-          model = fit(source, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo);
+          model = fit(source, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo, warm_start ? &model.net.parameters() : nullptr);
           fit_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fit_start).count();
         }
         catch (const RunDataError& error)
