@@ -269,6 +269,15 @@ int main()
     auto pair = ms2(100, {{227.1026, 100}, {227.1026 * (1 + 8e-6), 1e5}, {600, 500}, {610, 500}, {620, 500}});
     nearest.consumeSpectrum(pair);
     require(nearest.evidence(0).byion_b == 0, "intensity must be taken from the nearest peak");
+    // Equal-distance peaks keep the first peak in sorted spectrum order.
+    OpenDIA::TraceCollector tie(by_windows, by_library);
+    tie.enableEvidence(20, 4);
+    tie.enableByIonCounts(by_library, 10);
+    const double tie_mz = 227.1026;
+    auto tied = ms2(100, {{tie_mz * (1 - 5e-6), 100}, {tie_mz * (1 + 5e-6), 1e5},
+                          {600, 500}, {610, 500}, {620, 500}});
+    tie.consumeSpectrum(tied);
+    require(tie.evidence(0).byion_b == 0, "equal-distance b/y tie must keep the first peak");
     // Without enableByIonCounts the counts stay zero (default path unchanged).
     OpenDIA::TraceCollector plain(by_windows, by_library);
     plain.enableEvidence(20, 4);

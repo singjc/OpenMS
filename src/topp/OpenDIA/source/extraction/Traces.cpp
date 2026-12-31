@@ -306,15 +306,21 @@ namespace OpenMS::OpenDIA
       const double half = mz * byion_ppm_ * 1e-6;
       double best = std::numeric_limits<double>::infinity();
       double best_intensity = 0.0;
-      for (auto point = mz_index_.lowerBound(mz - half); point != spectrum.end() && point->getMZ() <= mz + half; ++point)
+      auto point = mz_index_.lowerBound(mz);
+      auto consider = [&](MSSpectrum::ConstIterator candidate)
       {
-        const double distance = std::abs(point->getMZ() - mz);
+        if (candidate == spectrum.end() || candidate->getMZ() < mz - half || candidate->getMZ() > mz + half) return;
+        const double distance = std::abs(candidate->getMZ() - mz);
         if (distance < best)
         {
           best = distance;
-          best_intensity = point->getIntensity();
+          best_intensity = candidate->getIntensity();
         }
-      }
+      };
+      // The nearest point is one of the first points at or above mz and its predecessor.
+      // This keeps the original strict tie rule while avoiding a scan over every point in the window.
+      if (point != spectrum.begin()) consider(point - 1);
+      consider(point);
       if (std::isfinite(best) && best_intensity > byion_floor_) { ++counts[t >= range[1] ? 1 : 0]; }
     }
     evidence.byion_apex_dt = static_cast<float>(dt);
