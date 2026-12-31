@@ -9,6 +9,7 @@
 #include <features/Interference.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -230,7 +231,11 @@ namespace OpenMS::OpenDIA
     /// Claimant precursors that take part in the features of one window: the nearest ones (by distance, then window,
     /// then precursor). With the nearest 64, the precursors at entrapment FDP 1 % changed by -0.3 % (PXD046444
     /// Exploris, PXD049412 low FAIMS, 6 runs each) and the extraction time fell by 30 and 45 %.
-    constexpr std::size_t MAX_CLAIMANTS = 64;
+    const std::size_t MAX_CLAIMANTS = []
+    {
+      const char* value = std::getenv("OPENDIA_EXP_INTERFERENCE_MAX_CLAIMANTS");
+      return value && *value ? static_cast<std::size_t>(std::strtoul(value, nullptr, 10)) : std::size_t{64};
+    }();
 
     /**
       The four features of window a from its reduced partners: the MAX_CLAIMANTS nearest, sorted here by claimant
