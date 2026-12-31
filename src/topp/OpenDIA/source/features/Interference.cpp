@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -178,6 +179,33 @@ namespace OpenMS::OpenDIA
       std::uint32_t windows;  ///< Distinct partner windows of this precursor.
     };
 
+    std::size_t experimentalPartnerCap()
+    {
+      static const std::size_t cap = []
+      {
+        const char* value = std::getenv("OPENDIA_EXP_INTERFERENCE_MAX_PARTNERS");
+        if (value == nullptr || *value == '\0') return std::size_t{0};
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(value, &end, 10);
+        return end != value && *end == '\0' ? static_cast<std::size_t>(parsed) : std::size_t{0};
+      }();
+      return cap;
+    }
+
+    /// Keep the nearest claimant precursors when the experiment cap is enabled.
+    void applyExperimentalPartnerCap(std::vector<Candidate>& best)
+    {
+      const std::size_t cap = experimentalPartnerCap();
+      if (cap == 0 || best.size() <= cap) return;
+      std::sort(best.begin(), best.end(), [](const Candidate& x, const Candidate& y)
+      {
+        if (x.distance != y.distance) return x.distance < y.distance;
+        if (x.window != y.window) return x.window < y.window;
+        return x.precursor < y.precursor;
+      });
+      best.resize(cap);
+    }
+
     /**
       Partner windows of a, reduced on the fly to the nearest window per claimant precursor (ties by window index),
       which is what sorting all partner windows by (precursor, distance, window) and taking each precursor's first
@@ -227,6 +255,7 @@ namespace OpenMS::OpenDIA
                        const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n)
     {
       claims.clear();
+      applyExperimentalPartnerCap(best);
       std::sort(best.begin(), best.end(), [](const Candidate& x, const Candidate& y) { return x.precursor < y.precursor; });
       // Fragment sharing depends only on the two precursors, so it is tested once per claimant precursor; that
       // precursor's nearest window is its claimant window.
