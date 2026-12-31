@@ -386,14 +386,35 @@ namespace OpenMS::OpenDIA
       return " rss_mb=" + std::to_string(now / 1024) + " peak_mb=" + std::to_string(peak / 1024);
     }
 
-    /// DIAGNOSTIC (not for a PR): process RSS, heap bytes in use and free heap bytes that malloc keeps.
+    /// DIAGNOSTIC (not for a PR): process RSS, heap bytes in use and free heap bytes that malloc keeps. malloc_info() gives
+    /// 64-bit totals on every glibc (mallinfo2() needs glibc 2.33). Its last total and system lines are those of all arenas.
     std::string heapNote(const char* at)
     {
-      const auto m = mallinfo2();
+      char* text = nullptr;
+      std::size_t length = 0;
+      std::uint64_t free_bytes = 0, mmap_bytes = 0, system_bytes = 0;
+      if (FILE* f = open_memstream(&text, &length))
+      {
+        malloc_info(0, f);
+        std::fclose(f);
+        const std::string xml(text, length);
+        std::free(text);
+        const auto last = [&xml](const std::string& tag) -> std::uint64_t
+        {
+          const auto p = xml.rfind(tag);
+          if (p == std::string::npos) return 0;
+          const auto s = xml.find("size=\"", p);
+          return s == std::string::npos ? 0 : std::stoull(xml.substr(s + 6));
+        };
+        free_bytes = last("<total type=\"fast\"") + last("<total type=\"rest\"");
+        mmap_bytes = last("<total type=\"mmap\"");
+        system_bytes = last("<system type=\"current\"");
+      }
       std::size_t now = 0;
       SysInfo::getProcessMemoryConsumption(now);
-      return std::string(" ") + at + ":rss=" + std::to_string(now / 1024) + ",used=" + std::to_string((m.uordblks + m.hblkhd) >> 20) +
-             ",free=" + std::to_string(m.fordblks >> 20);
+      const std::uint64_t used = system_bytes > free_bytes ? system_bytes - free_bytes + mmap_bytes : mmap_bytes;
+      return std::string(" ") + at + ":rss=" + std::to_string(now / 1024) + ",used=" + std::to_string(used >> 20) +
+             ",free=" + std::to_string(free_bytes >> 20);
     }
 
     std::string unmodified(const std::string& sequence)
