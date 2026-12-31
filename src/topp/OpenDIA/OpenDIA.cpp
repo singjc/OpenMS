@@ -968,6 +968,8 @@ protected:
         store->fulfil(path, nullptr);
       }
     };
+    std::size_t first_pool_rss_kb = 0;
+    SysInfo::getProcessMemoryConsumption(first_pool_rss_kb);
     const auto failures = OpenDIA::RunPool::run(sizes, pool, pooled(
       [&](std::size_t r) { return "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r); },
       [&](std::size_t r, int threads, const Say& say)
@@ -1121,7 +1123,14 @@ protected:
         std::thread& thread;
         ~SpillPrefetchAtExit() { if (thread.joinable()) thread.join(); }
       } spill_prefetch_at_exit{spill_prefetch};
-      const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
+      OpenDIA::RunPool::Options cross_pool = pool;
+      const int cross_parallel = std::max(1, std::min<int>(4, std::min<int>(cross_sizes.size(), pool.threads / 4)));
+      cross_pool.parallel_runs = cross_parallel;
+      const double first_peak_gb = (first_pool_rss_kb + run_memory.transient_kb) / (1024.0 * 1024.0);
+      if (first_peak_gb > 0.0) cross_pool.memory_limit_gb = first_peak_gb;
+      logInfo_("Cross-run pool: parallel_runs=" + std::to_string(cross_parallel) + " memory_limit_gb=" +
+               std::to_string(cross_pool.memory_limit_gb));
+      const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, cross_pool, pooled(
         cross_header,
         [&](std::size_t k, int threads, const Say& say)
         {
