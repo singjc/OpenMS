@@ -1122,8 +1122,9 @@ protected:
         ~SpillPrefetchAtExit() { if (thread.joinable()) thread.join(); }
       } spill_prefetch_at_exit{spill_prefetch};
       OpenDIA::RunPool::Options cross_pool = pool;
-      // Codon measurements show one pass uses 3.5 to 5.8 of 16 cores. Four passes at four threads fill the job.
-      constexpr int MAX_CROSS_RUNS = 4;
+      // Cross-run reloads the complete feature matrix and windows for each pass. Keep one pass active to stay within the
+      // first-pass peak until a resident per-pass measurement is available.
+      constexpr int MAX_CROSS_RUNS = 1;
       const int cross_parallel = std::max(1, std::min<int>(MAX_CROSS_RUNS, std::min<int>(cross_sizes.size(), pool.threads / 4)));
       cross_pool.parallel_runs = cross_parallel;
       std::size_t cross_rss_kb = 0;
