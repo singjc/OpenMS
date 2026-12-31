@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -637,6 +638,12 @@ namespace OpenMS::OpenDIA
 
   namespace
   {
+    int expInt(const char* name, int value)
+    {
+      if (const char* text = std::getenv(name); text && *text) return std::max(1, std::atoi(text));
+      return value;
+    }
+
     struct Fit
     {
       WhitenedNetwork net;
@@ -702,12 +709,15 @@ namespace OpenMS::OpenDIA
       std::vector<const float*> vpp, vnp;
       pointers(vp, vpp);
       pointers(vn, vnp);
-      for (int epoch = 0; epoch < o.max_epochs; ++epoch)
+      const std::size_t batch_negative = static_cast<std::size_t>(expInt("OPENDIA_EXP_SCORER_BATCH_NEGATIVE", static_cast<int>(o.batch_negative)));
+      const int max_epochs = expInt("OPENDIA_EXP_SCORER_EPOCHS", o.max_epochs);
+      const int steps_per_epoch = expInt("OPENDIA_EXP_SCORER_STEPS", o.steps_per_epoch);
+      for (int epoch = 0; epoch < max_epochs; ++epoch)
       {
-        for (int s = 0; s < o.steps_per_epoch; ++s)
+        for (int s = 0; s < steps_per_epoch; ++s)
         {
           draw(tp, o.batch_positive, rng, bp);
-          draw(tn, o.batch_negative, rng, bn);
+          draw(tn, batch_negative, rng, bn);
           pointers(bp, pp);
           pointers(bn, pn);
           f.net.objective(pp, pn, o.lambda, &g, o.threads);
