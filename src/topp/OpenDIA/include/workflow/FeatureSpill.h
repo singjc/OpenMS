@@ -8,6 +8,7 @@
 #include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -112,8 +113,22 @@ namespace OpenMS::OpenDIA
       remove_();
     }
 
+    /// Reads the spill file into the system cache without retaining another matrix.
+    void prefetch() const
+    {
+      if (path_.empty()) return;
+      std::ifstream in(path_, std::ios::binary);
+      std::array<char, 1 << 20> buffer{};
+      std::uintmax_t left = bytes_;
+      while (left && in)
+      {
+        const auto count = static_cast<std::streamsize>(std::min<std::uintmax_t>(left, buffer.size()));
+        in.read(buffer.data(), count);
+        left -= static_cast<std::uintmax_t>(in.gcount());
+      }
+    }
     std::uintmax_t bytes() const { return bytes_; }
-    /// True while the windows are on disk (after a successful write() of a vector that is not empty, until read()).
+    /// True while the windows are on disk.
     bool spilled() const { return !path_.empty(); }
     const std::string& reason() const { return reason_; }
 
@@ -190,8 +205,21 @@ namespace OpenMS::OpenDIA
       remove_();
     }
 
-    /// Returns the size of the last matrix, including one whose write was refused and stayed in memory.
     std::uintmax_t bytes() const { return bytes_; }
+    /// Reads the spill file into the system cache without retaining another matrix.
+    void prefetch() const
+    {
+      if (path_.empty()) return;
+      std::ifstream in(path_, std::ios::binary);
+      std::array<char, 1 << 20> buffer{};
+      std::uintmax_t left = bytes_;
+      while (left && in)
+      {
+        const auto count = static_cast<std::streamsize>(std::min<std::uintmax_t>(left, buffer.size()));
+        in.read(buffer.data(), count);
+        left -= static_cast<std::uintmax_t>(in.gcount());
+      }
+    }
     std::string path() const { return from_path(path_); }
     /// Returns the reason the last write kept the matrix in memory.
     const std::string& reason() const { return reason_; }

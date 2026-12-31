@@ -35,6 +35,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -990,20 +991,16 @@ protected:
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
-        OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
-                                         out_dir + "/" + name + ".calibration.parquet");
-        result.calibration_result = {};  // The rows are written: free them.
-        // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
-        if (!cross_pass) writeRun(name, result, seconds, threads, say);
-        // Until then they wait on disk, so that the memory of this run (which the pool sets aside for every waiting run)
-        // does not hold them.
-        else
+        auto calibration_write = std::async(std::launch::async, [&result, &file_name, &out_dir, &name, r]()
         {
-          // result.superseded is empty here: only the cross-run pass fills it.
+          OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                           out_dir + "/" + name + ".calibration.parquet");
+        });
+        if (cross_pass)
+        {
+          // Overlap the low-core calibration write with the spill writes below.
           if (window_spills[r].write(spill_dir, name, result.windows, ".windows"))
           {
-            // No change to the IPF indices: read() restores every window at its earlier position before the cross-run
-            // pass, and nothing reads the IPF indices before that.
             OpenDIA::compactWindows(result.windows);
             say("Windows: " + std::to_string(window_spills[r].bytes()) + " bytes written");
           }
@@ -1018,6 +1015,11 @@ protected:
           else
             say("Feature matrix: kept in memory (" + feature_spills[r].reason() + ")");
         }
+        calibration_write.get();
+        result.calibration_result = {};  // The rows are written: free them.
+        // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
+        if (!cross_pass) writeRun(name, result, seconds, threads, say);
+        // The spill writes above completed before the calibration sidecar is released.
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
         return seconds;
@@ -1089,12 +1091,44 @@ protected:
       const auto cross_header = [&](std::size_t k)
       { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
                file_name(analyzed_index[k]); };
+      std::mutex spill_prefetch_mutex;
+      std::thread spill_prefetch;
+      std::optional<std::size_t> spill_prefetch_target;
+      const auto join_spill_prefetch = [&](std::size_t target)
+      {
+        std::lock_guard<std::mutex> lock(spill_prefetch_mutex);
+        if (spill_prefetch_target != target) return;
+        if (spill_prefetch.joinable()) spill_prefetch.join();
+        spill_prefetch_target.reset();
+      };
+      const auto start_spill_prefetch = [&](std::size_t target)
+      {
+        std::lock_guard<std::mutex> lock(spill_prefetch_mutex);
+        if (spill_prefetch.joinable() || target >= results.size()) return;
+        const std::size_t source = analyzed_index[target];
+        if (!feature_spills[source].path().empty() || window_spills[source].spilled())
+        {
+          spill_prefetch_target = target;
+          spill_prefetch = std::thread([&, source]()
+          {
+            feature_spills[source].prefetch();
+            window_spills[source].prefetch();
+          });
+        }
+      };
+      struct SpillPrefetchAtExit
+      {
+        std::thread& thread;
+        ~SpillPrefetchAtExit() { if (thread.joinable()) thread.join(); }
+      } spill_prefetch_at_exit{spill_prefetch};
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         cross_header,
         [&](std::size_t k, int threads, const Say& say)
         {
           const std::string name = stem_(analyzed[k]);
           const auto start = std::chrono::steady_clock::now();
+          join_spill_prefetch(k);
+          start_spill_prefetch(k + 1);
           const OpenDIA::CrossRunRT cross = aligner.forRun(k);
           std::string bins;
           for (std::size_t b = 0; b < cross.bins.size(); ++b)

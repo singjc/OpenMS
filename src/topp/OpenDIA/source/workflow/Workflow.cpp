@@ -37,6 +37,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -2717,7 +2718,9 @@ namespace OpenMS::OpenDIA
         windows[i].network_score = scored.score[i];
         windows[i].network_q_value = scored.q_value[i];
       }
-      auto gbm = gbmRescore(input, scored.score, 0.02, options_.seed, options_.threads, say, options_.gbm_rounds, options_.gbm_positive_q);
+      int gbm_rounds = options_.gbm_rounds;
+      if (const char* text = std::getenv("OPENDIA_EXP_GBM_ROUNDS"); text && *text) gbm_rounds = std::max(1, std::atoi(text));
+      auto gbm = gbmRescore(input, scored.score, 0.02, options_.seed, options_.threads, say, gbm_rounds, options_.gbm_positive_q);
       scored.score = std::move(gbm.score);
       scored.q_value = std::move(gbm.q_value);
     }

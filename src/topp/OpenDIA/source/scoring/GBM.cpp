@@ -17,6 +17,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -639,14 +640,18 @@ namespace OpenMS::OpenDIA
     if (score.size() != n || in.features.size() != n * d) throw std::invalid_argument("gbmRescore: inconsistent input sizes.");
     if (rounds < 1 || !(positive_q > 0.0) || positive_q > 1.0) throw std::invalid_argument("gbmRescore: rounds must be >= 1 and positive_q in (0, 1].");
     threads = std::max(1, threads);
-    constexpr std::size_t MAX_NEG = 1500000;
+    const std::size_t max_neg = []
+    {
+      if (const char* text = std::getenv("OPENDIA_EXP_GBM_NEGATIVE_ROWS"); text && *text) return static_cast<std::size_t>(std::max(1, std::atoi(text)));
+      return std::size_t{1500000};
+    }();
     std::uint8_t n_folds = 0;
     for (std::uint8_t f : in.fold) n_folds = std::max<std::uint8_t>(n_folds, f + 1);
 
     std::vector<float> s = score, next(n);
     std::vector<std::uint8_t> label(n, 0);
     HistGBM::Options go;
-    go.threads = threads;
+    if (const char* text = std::getenv("OPENDIA_EXP_GBM_TREES"); text && *text) go.max_iter = std::max(1, std::atoi(text));
     // Every competition is inside one fold (CrossFitScorer::perFoldCompetition): each fold has its own GBM, so scores of
     // different folds are not on one scale. The rounds form one chain: round k trains on the competition of round k - 1.
     // The number of rounds is fixed in advance. No round is chosen by its target count: a choice on the targets at
@@ -704,11 +709,11 @@ namespace OpenMS::OpenDIA
           if (in.fold[r] != f) fp.push_back(r);
         for (std::uint32_t r : neg)
           if (in.fold[r] != f) fn.push_back(r);
-        if (fn.size() > MAX_NEG)
+        if (fn.size() > max_neg)
         {
           std::uint64_t state = seed + 1000 * round + f;
-          for (std::size_t k = 0; k < MAX_NEG; ++k) std::swap(fn[k], fn[k + splitmix64(state) % (fn.size() - k)]);
-          fn.resize(MAX_NEG);
+          for (std::size_t k = 0; k < max_neg; ++k) std::swap(fn[k], fn[k + splitmix64(state) % (fn.size() - k)]);
+          fn.resize(max_neg);
           std::sort(fn.begin(), fn.end());
         }
         FoldFit& ff = fits[f];
