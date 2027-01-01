@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -232,7 +233,18 @@ namespace OpenMS::OpenDIA
     /// run at entrapment FDP 1 % against no limit: the nearest 64 lost 1.8 % (Exploris) and 4.4 % (low FAIMS), the
     /// nearest 128 lost 0.7 % and 2.4 %, Astral changed by less than 0.2 %. With 128 the low FAIMS run stage took
     /// 2108 s instead of 2669 s.
-    constexpr std::size_t MAX_CLAIMANTS = 128;
+    constexpr std::size_t MAX_CLAIMANTS_DEFAULT = 128;
+    /// Experiment: OPENDIA_EXP_INTERFERENCE_MAX_CLAIMANTS=<n> sets the cap (read once).
+    std::size_t maxClaimants()
+    {
+      static const std::size_t cap = []
+      {
+        const char* v = std::getenv("OPENDIA_EXP_INTERFERENCE_MAX_CLAIMANTS");
+        const long n = v ? std::strtol(v, nullptr, 10) : 0;
+        return n > 0 ? static_cast<std::size_t>(n) : MAX_CLAIMANTS_DEFAULT;
+      }();
+      return cap;
+    }
 
     /**
       The four features of window a from its reduced partners: the MAX_CLAIMANTS nearest that share a fragment with a
@@ -245,6 +257,7 @@ namespace OpenMS::OpenDIA
                        std::unordered_map<std::uint32_t, SharedMaps>& shared, std::vector<Claim>& claims, float* o, Counts& n)
     {
       claims.clear();
+      const std::size_t MAX_CLAIMANTS = maxClaimants();
       // (distance, window, precursor) is a total order, so the nearest set does not depend on the input order.
       const auto nearer = [](const Candidate& x, const Candidate& y)
       {
