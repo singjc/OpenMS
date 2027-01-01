@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -422,6 +423,42 @@ namespace
     }
     require(one == InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 2, nullptr, 0.0), "mobility values without links change nothing");
   }
+  void setExactFirst(bool on)
+  {
+#ifdef _WIN32
+    _putenv_s("OPENDIA_EXP_CLAIMANT_EXACT_FIRST", on ? "1" : "");
+#else
+    if (on) setenv("OPENDIA_EXP_CLAIMANT_EXACT_FIRST", "1", 1);
+    else unsetenv("OPENDIA_EXP_CLAIMANT_EXACT_FIRST");
+#endif
+  }
+
+  /// 128 nearer candidates of the fragment index that share no fragment (10 ppm off) and one farther claimant that
+  /// shares fragment 0. Without the experiment they take all places of the cap. With it the claimant keeps its place.
+  void testCapAfterExactTest()
+  {
+    const std::size_t cap = 128;
+    auto pa = precursor(1300.0, 0), pb = precursor(300.0, 0);
+    pa.fragment_mz[0] = pb.fragment_mz[0] = 500.0;
+    const auto prof = gaussian(15.5, 2.0);
+    std::vector<InterferenceResolver::Precursor> precursors{pa, pb};
+    std::vector<InterferenceResolver::Window> windows{window(0, pa, 10.0, prof, 100.0), window(1, pb, 100.0, prof, 101.0)};
+    const auto alone = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    require(alone[0] > 0.0f && near(alone[3], std::log1p(1.0)), "the claimant explains a part of a");
+    for (std::size_t i = 0; i < cap; ++i)
+    {
+      auto pc = precursor(5000.0 + 250.0 * i, 0);
+      pc.fragment_mz[0] = 500.005;
+      precursors.push_back(pc);
+      windows.push_back(window(static_cast<std::uint32_t>(2 + i), pc, 100.0, prof, 100.5));
+    }
+    setExactFirst(true);
+    const auto exact = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    setExactFirst(false);
+    const auto nearest = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    require(std::equal(alone.begin(), alone.begin() + 4, exact.begin()), "exact first: the claimant keeps its place");
+    require(nearest[0] == 0.0f && nearest[3] == 0.0f, "nearest first: the candidates without a shared fragment take all places");
+  }
 }
 
 int main()
@@ -433,6 +470,7 @@ int main()
     testClaimFilter();
     testIndexEdgeCases();
     testRandomAgainstBruteForce();
+    testCapAfterExactTest();
   }
   catch (const std::exception& error)
   {
