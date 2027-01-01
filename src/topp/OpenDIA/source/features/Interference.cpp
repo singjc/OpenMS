@@ -235,7 +235,8 @@ namespace OpenMS::OpenDIA
     constexpr std::size_t MAX_CLAIMANTS = 128;
 
     /**
-      The four features of window a from its reduced partners: the MAX_CLAIMANTS nearest, sorted here by claimant
+      The four features of window a from its reduced partners: the MAX_CLAIMANTS nearest that share a fragment with a
+      (candidates of the fragment index that share none take no place), sorted here by claimant
       precursor (the order of the former sort, which fixes the summation order). Writes nothing when no partner shares a
       fragment, so the row keeps its default (zeros and the plain library cosine).
     */
@@ -244,17 +245,42 @@ namespace OpenMS::OpenDIA
                        std::unordered_map<std::uint32_t, SharedMaps>& shared, std::vector<Claim>& claims, float* o, Counts& n)
     {
       claims.clear();
+      // (distance, window, precursor) is a total order, so the nearest set does not depend on the input order.
+      const auto nearer = [](const Candidate& x, const Candidate& y)
+      {
+        if (x.distance != y.distance) return x.distance < y.distance;
+        if (x.window != y.window) return x.window < y.window;
+        return x.precursor < y.precursor;
+      };
+      // The sharedFragments() result of claimant b, calculated once per claimant precursor.
+      const auto maps = [&](const Candidate& b) -> const SharedMaps&
+      {
+        // The maps depend only on the two precursors. The windows of one target precursor see mostly the same claimant
+        // precursors, so the caller keeps the maps while the target precursor stays the same.
+        auto known = shared.find(b.precursor);
+        if (known == shared.end())
+        {
+          SharedMaps m;
+          m.any = sharedFragments(sa, packed[b.pos].fragments, tol, m.a_to_b, m.b_to_a);
+          known = shared.emplace(b.precursor, m).first;
+        }
+        return known->second;
+      };
       // The nearest claimants go to the front. best keeps all its entries: Reduction::clear() resets the slot of each.
-      const auto used = static_cast<std::ptrdiff_t>(std::min(best.size(), MAX_CLAIMANTS));
+      auto used = static_cast<std::ptrdiff_t>(std::min(best.size(), MAX_CLAIMANTS));
       if (best.size() > MAX_CLAIMANTS)
       {
-        // (distance, window, precursor) is a total order, so the nearest set does not depend on the input order.
-        std::nth_element(best.begin(), best.begin() + (used - 1), best.end(), [](const Candidate& x, const Candidate& y)
+        // In steps, the nearest candidates that are not tested yet, as many as the places that are left: at the end the
+        // front holds the MAX_CLAIMANTS nearest candidates that share a fragment (or all candidates).
+        std::size_t tested = 0, sharing = 0;
+        while (sharing < MAX_CLAIMANTS && tested < best.size())
         {
-          if (x.distance != y.distance) return x.distance < y.distance;
-          if (x.window != y.window) return x.window < y.window;
-          return x.precursor < y.precursor;
-        });
+          const std::size_t end = std::min(best.size(), tested + (MAX_CLAIMANTS - sharing));
+          if (end < best.size()) std::nth_element(best.begin() + tested, best.begin() + (end - 1), best.end(), nearer);
+          for (; tested < end; ++tested)
+            if (maps(best[tested]).any) ++sharing;
+        }
+        used = static_cast<std::ptrdiff_t>(tested);
       }
       std::sort(best.begin(), best.begin() + used, [](const Candidate& x, const Candidate& y) { return x.precursor < y.precursor; });
       // Fragment sharing depends only on the two precursors, so it is tested once per claimant precursor; that
@@ -264,19 +290,11 @@ namespace OpenMS::OpenDIA
         const Candidate& b = *it;
         n.pairs += b.windows;
         Claim claim;
-        // The maps depend only on the two precursors. The windows of one target precursor see mostly the same claimant
-        // precursors, so the caller keeps the maps while the target precursor stays the same.
-        auto known = shared.find(b.precursor);
-        if (known == shared.end())
+        const SharedMaps& known = maps(b);
+        if (known.any)
         {
-          SharedMaps maps;
-          maps.any = sharedFragments(sa, packed[b.pos].fragments, tol, maps.a_to_b, maps.b_to_a);
-          known = shared.emplace(b.precursor, maps).first;
-        }
-        if (known->second.any)
-        {
-          claim.a_to_b = known->second.a_to_b;
-          claim.b_to_a = known->second.b_to_a;
+          claim.a_to_b = known.a_to_b;
+          claim.b_to_a = known.b_to_a;
           n.links += b.windows;
           claim.pos = b.pos;
           claims.push_back(claim);
