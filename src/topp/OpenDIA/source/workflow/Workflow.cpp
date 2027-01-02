@@ -1350,6 +1350,7 @@ namespace OpenMS::OpenDIA
         CalibrationCollector collector(*panel, describe, copt, window);
         collector.setThreads(options_.threads);
         collector.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
+        if (cache_ && cache_->complete()) collector.reserveFromCache(*cache_);
         const std::string io = readSpectra(path, collector, {1, 2}, cache_.get(), [&](const std::string& line) { say(line); }, options_.threads);
         ++passes;
         say("Calibration: pass " + std::to_string(passes) + " collected panel=" + std::to_string(collector.panelSize()) + io);

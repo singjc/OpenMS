@@ -29,6 +29,7 @@
 
 namespace OpenMS::OpenDIA
 {
+  class SpectrumCache;
   /**
     @brief Stage-1 map and windows of a calibration whose stage 3 had too few anchors.
 
@@ -326,6 +327,8 @@ namespace OpenMS::OpenDIA
     void setIonMobilityArrayAsVSSC(bool value) { ion_mobility_array_as_vssc_ = value; }
     /// Worker threads for the per-spectrum trace collection (results do not depend on it). Default 1.
     void setThreads(int threads) { threads_ = threads < 1 ? 1 : threads; }
+    /// Reserve exact trace lengths from a complete cache index before replay starts.
+    void reserveFromCache(const SpectrumCache& cache);
 
     /**
       @brief Run stages 1-4 on the collected traces.
