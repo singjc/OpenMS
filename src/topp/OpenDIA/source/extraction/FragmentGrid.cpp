@@ -261,14 +261,15 @@ namespace OpenMS::OpenDIA
       return;
     }
     double* g = slotGrid_(slot_[w]);
-    // Bins are stored as float32, as the 12-fragment arrays the features were validated on.
-    for (std::size_t c = 0; c < CELLS; ++c) g[c] = static_cast<double>(static_cast<float>(g[c]));
     for (std::size_t f = 0; f < K; ++f)
     {
       for (std::size_t b = 0; b < B; ++b)
       {
-        window.profile[b] += g[f * B + b];
-        if (b >= C0 && b < C1) window.core_area[f] += g[f * B + b];
+        const std::size_t c = f * B + b;
+        // Bins are stored as float32, as the 12-fragment arrays the features were validated on.
+        g[c] = static_cast<double>(static_cast<float>(g[c]));
+        window.profile[b] += g[c];
+        if (b >= C0 && b < C1) window.core_area[f] += g[c];
       }
     }
     evidence_[w] = FragmentGrid::evidence(g, p.library, p.search);
