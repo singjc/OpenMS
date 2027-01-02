@@ -10,7 +10,6 @@
 #include <common/IonMobility.h>
 #include <common/Median.h>
 #include <common/ParallelError.h>
-#include <io/SpectrumCache.h>
 #include <workflow/RunDataError.h>
 
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
@@ -622,106 +621,6 @@ namespace OpenMS::OpenDIA
     const double library_rt = panel_[panel_[m].is_decoy ? panel_[m].partner : m].library_rt;
     low = library_rt < support_low ? -std::numeric_limits<double>::infinity() : centre - half_window_s;
     high = library_rt > support_high ? std::numeric_limits<double>::infinity() : centre + half_window_s;
-  }
-
-  void CalibrationCollector::reserveFromCache(const SpectrumCache& cache)
-  {
-    if (!cache.complete()) return;
-
-    const auto& index = cache.index();
-    const auto& precursors = cache.precursors();
-    std::vector<std::size_t> ms1_counts(panel_.size(), 0);
-    std::vector<std::size_t> ms2_counts(panel_.size(), 0);
-
-    double last_ms1_rt = std::numeric_limits<double>::quiet_NaN();
-    for (const auto& entry : index)
-    {
-      if (entry.level != 1 || entry.rt == last_ms1_rt) continue;
-      last_ms1_rt = entry.rt;
-      for (const Ms1Slot& slot : ms1_slots_)
-      {
-        if (entry.rt >= slot.low && entry.rt <= slot.high) ++ms1_counts[slot.member];
-      }
-    }
-
-    std::vector<std::pair<double, double>> intervals;
-    std::size_t begin = 0;
-    while (begin < index.size())
-    {
-      const double rt = index[begin].rt;
-      std::size_t end = begin + 1;
-      while (end < index.size() && index[end].rt == rt) ++end;
-      intervals.clear();
-      for (std::size_t i = begin; i < end; ++i)
-      {
-        const auto& entry = index[i];
-        if (entry.level != 2) continue;
-        for (std::size_t p = 0; p < entry.precursor_count; ++p)
-        {
-          const auto& isolation = precursors[entry.precursor_begin + p];
-          const double low = isolation[0] - isolation[1];
-          const double high = isolation[0] + isolation[2];
-          if (high > low) intervals.emplace_back(low, high);
-        }
-      }
-      std::sort(intervals.begin(), intervals.end());
-      double merged_low = 0.0, merged_high = 0.0;
-      bool have_interval = false;
-      const auto count_interval = [&](double low, double high)
-      {
-        const auto first = std::lower_bound(slots_.begin(), slots_.end(), low,
-                                            [](const Slot& slot, double mz) { return slot.mz < mz; });
-        for (auto slot = first; slot != slots_.end() && slot->mz <= high; ++slot)
-        {
-          if (rt < slot->low || rt > slot->high) continue;
-          ++ms2_counts[by_mz_[static_cast<std::size_t>(slot - slots_.begin())]];
-        }
-      };
-      for (const auto& interval : intervals)
-      {
-        if (!have_interval)
-        {
-          merged_low = interval.first;
-          merged_high = interval.second;
-          have_interval = true;
-        }
-        else if (interval.first <= merged_high)
-        {
-          merged_high = std::max(merged_high, interval.second);
-        }
-        else
-        {
-          count_interval(merged_low, merged_high);
-          merged_low = interval.first;
-          merged_high = interval.second;
-        }
-      }
-      if (have_interval) count_interval(merged_low, merged_high);
-      begin = end;
-    }
-
-    std::size_t ms1_rt_count = 0;
-    last_ms1_rt = std::numeric_limits<double>::quiet_NaN();
-    for (const auto& entry : index)
-    {
-      if (entry.level == 1 && entry.rt != last_ms1_rt)
-      {
-        last_ms1_rt = entry.rt;
-        ++ms1_rt_count;
-      }
-    }
-    ms1_rt_.reserve(ms1_rt_count);
-    for (std::size_t m = 0; m < panel_.size(); ++m)
-    {
-      Member& member = panel_[m];
-      member.expected = 0;
-      member.ms1_intensity.reserve(ms1_counts[m]);
-      member.ms1_ppm.reserve(ms1_counts[m]);
-      member.rt.reserve(ms2_counts[m]);
-      member.intensity.reserve(ms2_counts[m]);
-      member.ppm.reserve(ms2_counts[m]);
-      if (member.library_im > 0.0) member.im.reserve(ms2_counts[m]);
-    }
   }
 
   bool CalibrationCollector::bestCandidate_(std::size_t m, double low, double high, std::size_t half_window, Candidate& best) const
