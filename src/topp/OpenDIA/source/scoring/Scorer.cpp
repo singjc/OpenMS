@@ -826,21 +826,29 @@ namespace OpenMS::OpenDIA
       std::vector<float> round_score(n, 0.0f);
       std::vector<std::uint32_t> train, test;
       for (std::uint32_t r = 0; r < n; ++r) (in.fold[r] == k ? test : train).push_back(r);
-      // Standardise by the training folds (population SD; constant columns keep SD 1).
+      // Keep each feature's accumulation in training-row order. The columns are independent, so this fills the
+      // fold's threads without changing any floating-point reduction order.
       std::vector<double> mu(d, 0.0), sd(d, 0.0);
-      for (std::uint32_t r : train)
-        for (std::size_t j = 0; j < d; ++j) mu[j] += in.features[r * d + j];
-      for (auto& v : mu) v /= static_cast<double>(train.size());
-      for (std::uint32_t r : train)
-        for (std::size_t j = 0; j < d; ++j)
-        {
-          const double x = in.features[r * d + j] - mu[j];
-          sd[j] += x * x;
-        }
-      for (auto& v : sd)
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(d); ++j)
       {
-        v = std::sqrt(v / static_cast<double>(train.size()));
-        if (v == 0.0) v = 1.0;
+        double sum = 0.0;
+        for (std::uint32_t r : train) sum += in.features[static_cast<std::size_t>(r) * d + static_cast<std::size_t>(j)];
+        mu[static_cast<std::size_t>(j)] = sum / static_cast<double>(train.size());
+      }
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(d); ++j)
+      {
+        double sum = 0.0;
+        const std::size_t column = static_cast<std::size_t>(j);
+        for (std::uint32_t r : train)
+        {
+          const double x = in.features[static_cast<std::size_t>(r) * d + column] - mu[column];
+          sum += x * x;
+        }
+        double value = std::sqrt(sum / static_cast<double>(train.size()));
+        if (value == 0.0) value = 1.0;
+        sd[column] = value;
       }
       const StandardizedRows source{in.features, mu, sd};
 
