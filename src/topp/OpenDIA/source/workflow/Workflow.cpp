@@ -2054,25 +2054,16 @@ namespace OpenMS::OpenDIA
     // and peptide family. A precursor's own rank is also the bar a claimant must beat.
     const bool claims_on = claim_rank != nullptr;
     std::vector<float> claim_block(claims_on ? n * InterferenceResolver::FEATURES : 0, 0.0f);
-    std::vector<double> window_rank, window_own;
-    std::vector<std::uint64_t> window_family;
     if (claims_on)
     {
-      window_rank.resize(n);
-      window_family.resize(n);
-      window_own.resize(n);
       std::size_t claim_windows = 0;
       for (std::size_t i = 0; i < n; ++i)
       {
         const auto pi = windows[i].precursor;
         const double rank = (*claim_rank)[2 * pi], apex = (*claim_rank)[2 * pi + 1];
-        // A precursor's own rank bars weaker claimants on all its windows; only its window at the claiming apex
+        // A precursor's own rank bars weaker claimants on all its windows. Only its window at the claiming apex
         // (within anchor_apex_s) claims. Non-claimants have own rank -inf, so any claimant outranks them.
-        window_own[i] = std::isfinite(rank) ? rank : -std::numeric_limits<double>::infinity();
-        window_rank[i] = std::isfinite(rank) && std::abs(windows[i].peak.rt_apex - apex) <= options_.anchor_apex_s
-                           ? rank : std::numeric_limits<double>::quiet_NaN();
-        claim_windows += std::isfinite(window_rank[i]);
-        window_family[i] = lib.precursors[pi].family_seed;
+        if (std::isfinite(rank) && std::abs(windows[i].peak.rt_apex - apex) <= options_.anchor_apex_s) ++claim_windows;
       }
       say("Claim competition: claimant windows=" + std::to_string(claim_windows) + " of " + std::to_string(n));
     }
@@ -2378,9 +2369,13 @@ namespace OpenMS::OpenDIA
         std::vector<std::uint64_t> gf(members.size());
         for (std::size_t j = 0; j < members.size(); ++j)
         {
-          gr[j] = window_rank[members[j]];
-          go[j] = window_own[members[j]];
-          gf[j] = window_family[members[j]];
+          const std::size_t i = members[j];
+          const auto pi = windows[i].precursor;
+          const double rank = (*claim_rank)[2 * pi], apex = (*claim_rank)[2 * pi + 1];
+          go[j] = std::isfinite(rank) ? rank : -std::numeric_limits<double>::infinity();
+          gr[j] = std::isfinite(rank) && std::abs(windows[i].peak.rt_apex - apex) <= options_.anchor_apex_s
+                     ? rank : std::numeric_limits<double>::quiet_NaN();
+          gf[j] = lib.precursors[pi].family_seed;
         }
         const InterferenceResolver::ClaimFilter cf{&gr, &go, &gf};
         group_interference = InterferenceResolver::computeWithClaims(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, &st.interference,
@@ -2551,9 +2546,6 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint32_t>().swap(local_of);
     std::vector<std::uint32_t>().swap(local_precursors);
     std::vector<std::int32_t>().swap(isolation_of);
-    std::vector<double>().swap(window_rank);
-    std::vector<double>().swap(window_own);
-    std::vector<std::uint64_t>().swap(window_family);
     std::vector<float>().swap(boundary);
     std::vector<float>().swap(evidence_block);
     std::vector<float>().swap(mf_block);
