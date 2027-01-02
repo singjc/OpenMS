@@ -292,15 +292,14 @@ namespace OpenMS::OpenDIA
     const std::size_t np = positive.size() / k, nn = negative.size() / k;
     if (np < 1 || nn < 2) throw RunDataError("WhitenedNetwork::readout: needs >= 1 positive and >= 2 negative rows.");
     std::vector<double> mp(k, 0.0), mn(k, 0.0);
-#pragma omp parallel for num_threads(threads) schedule(static)
-    for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(k); ++ii)
+    for (std::size_t r = 0; r < np; ++r)
+      for (std::size_t i = 0; i < k; ++i) mp[i] += positive[r * k + i];
+    for (std::size_t r = 0; r < nn; ++r)
+      for (std::size_t i = 0; i < k; ++i) mn[i] += negative[r * k + i];
+    for (std::size_t i = 0; i < k; ++i)
     {
-      const std::size_t i = static_cast<std::size_t>(ii);
-      double sp = 0.0, sn = 0.0;
-      for (std::size_t r = 0; r < np; ++r) sp += positive[r * k + i];
-      for (std::size_t r = 0; r < nn; ++r) sn += negative[r * k + i];
-      mp[i] = sp / static_cast<double>(np);
-      mn[i] = sn / static_cast<double>(nn);
+      mp[i] /= static_cast<double>(np);
+      mn[i] /= static_cast<double>(nn);
     }
     std::vector<double> s(k * k, 0.0);
     // Each entry s_ij (j <= i) accumulates c_r[i] c_r[j] over the rows r in ascending order, as a serial loop would;
@@ -393,14 +392,9 @@ namespace OpenMS::OpenDIA
 
     // d obj / d h: positives 2 w / P; negatives -2 w / N - 2 w (w' c_j) / (N - 1), c_j the centred negative.
     std::vector<double> mn(k, 0.0);
-#pragma omp parallel for num_threads(threads) schedule(static)
-    for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(k); ++ii)
-    {
-      const std::size_t i = static_cast<std::size_t>(ii);
-      double sum = 0.0;
-      for (std::size_t r = 0; r < nn; ++r) sum += hn[r * k + i];
-      mn[i] = sum / static_cast<double>(nn);
-    }
+    for (std::size_t r = 0; r < nn; ++r)
+      for (std::size_t i = 0; i < k; ++i) mn[i] += hn[r * k + i];
+    for (auto& v : mn) v /= static_cast<double>(nn);
     std::vector<double> coef(n);
     for (std::size_t r = 0; r < np; ++r) coef[r] = 2.0 / static_cast<double>(np);
     for (std::size_t r = 0; r < nn; ++r)
