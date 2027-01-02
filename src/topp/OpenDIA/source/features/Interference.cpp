@@ -9,8 +9,12 @@
 #include <features/Interference.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 
@@ -215,6 +219,32 @@ namespace OpenMS::OpenDIA
     {
       std::size_t pairs = 0, links = 0, used = 0, with_claimant = 0;
     };
+
+    void dumpExperimentInput(const std::vector<Resolver::Precursor>& precursors, const std::vector<Resolver::Window>& windows,
+                             double fragment_tolerance_ppm, double rt_bin_seconds, double im_link_width,
+                             const Resolver::ClaimFilter& claims)
+    {
+      const char* root = std::getenv("OPENDIA_EXP_INTERFERENCE_DUMP");
+      if (!root || !*root) return;
+      static std::atomic<std::uint64_t> sequence{0};
+      const auto id = sequence.fetch_add(1, std::memory_order_relaxed);
+      std::filesystem::create_directories(root);
+      std::ofstream out(std::filesystem::path(root) / ("group-" + std::to_string(id) + ".bin"), std::ios::binary);
+      if (!out) return;
+      const std::uint64_t magic = 0x4f50454e44494152ULL;
+      const std::uint64_t np = precursors.size(), nw = windows.size();
+      out.write(reinterpret_cast<const char*>(&magic), sizeof magic);
+      out.write(reinterpret_cast<const char*>(&fragment_tolerance_ppm), sizeof fragment_tolerance_ppm);
+      out.write(reinterpret_cast<const char*>(&rt_bin_seconds), sizeof rt_bin_seconds);
+      out.write(reinterpret_cast<const char*>(&im_link_width), sizeof im_link_width);
+      out.write(reinterpret_cast<const char*>(&np), sizeof np);
+      out.write(reinterpret_cast<const char*>(&nw), sizeof nw);
+      out.write(reinterpret_cast<const char*>(precursors.data()), static_cast<std::streamsize>(np * sizeof(Resolver::Precursor)));
+      out.write(reinterpret_cast<const char*>(windows.data()), static_cast<std::streamsize>(nw * sizeof(Resolver::Window)));
+      out.write(reinterpret_cast<const char*>(claims.rank->data()), static_cast<std::streamsize>(nw * sizeof(double)));
+      out.write(reinterpret_cast<const char*>(claims.own->data()), static_cast<std::streamsize>(nw * sizeof(double)));
+      out.write(reinterpret_cast<const char*>(claims.family->data()), static_cast<std::streamsize>(nw * sizeof(std::uint64_t)));
+    }
 
     /// Claimant precursors that take part in the features of one window: the nearest ones (by distance, then window,
     /// then precursor) that share a fragment with the window. Candidates of the fragment index that share no fragment
@@ -712,6 +742,7 @@ namespace OpenMS::OpenDIA
                                                              double fragment_tolerance_ppm, double rt_bin_seconds, int threads, Statistics* stats,
                                                              double im_link_width, const ClaimFilter& claims, std::vector<float>& claim_features)
   {
+    dumpExperimentInput(precursors, windows, fragment_tolerance_ppm, rt_bin_seconds, im_link_width, claims);
     std::vector<float> out;
     resolve(precursors, windows, fragment_tolerance_ppm, rt_bin_seconds, threads, stats, im_link_width, &claims, &out, &claim_features);
     return out;
