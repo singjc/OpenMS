@@ -81,6 +81,9 @@ namespace OpenMS::OpenDIA
     /// Raw margin (log-odds) of one row.
     double predict(const float* row) const;
 
+    /// Predict row-major input in blocks while preserving per-row tree accumulation order.
+    void predictRows(const float* rows, std::size_t n, std::size_t d, double* scores, int threads) const;
+
   private:
     std::vector<std::vector<Node>> trees_;
     struct CompactNode

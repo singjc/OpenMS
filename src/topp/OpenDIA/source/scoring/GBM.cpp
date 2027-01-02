@@ -24,9 +24,6 @@
 #include <stdexcept>
 #include <thread>
 #include <cassert>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 
 namespace OpenMS::OpenDIA
 {
@@ -591,6 +588,49 @@ namespace OpenMS::OpenDIA
     return z;
   }
 
+  void HistGBM::predictRows(const float* rows, std::size_t n, std::size_t d, double* scores, int threads) const
+  {
+    constexpr std::size_t BLOCK = 4096;
+    if (predict_bases_.empty() || d > 256)
+    {
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) scores[i] = predict(rows + static_cast<std::size_t>(i) * d);
+      return;
+    }
+#pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(n); bb += static_cast<std::ptrdiff_t>(BLOCK))
+    {
+      const std::size_t begin = static_cast<std::size_t>(bb);
+      const std::size_t end = std::min(n, begin + BLOCK);
+      std::vector<std::uint8_t> codes((end - begin) * d);
+      for (std::size_t i = begin; i < end; ++i)
+        for (std::size_t u = 0; u < predict_features_.size(); ++u)
+        {
+          const std::size_t j = predict_features_[u];
+          const auto& t = predict_thresholds_[j];
+          const float v = rows[i * d + j];
+          std::size_t p = 0;
+          for (std::size_t step = predict_steps_[u]; step; step >>= 1) p += (t[p + step - 1] <= v) ? step : 0;
+          codes[(i - begin) * d + j] = std::isnan(v) ? 255 : static_cast<std::uint8_t>(p);
+        }
+      for (std::size_t i = begin; i < end; ++i)
+      {
+        double z = init;
+        for (std::size_t t = 0; t < predict_bases_.size(); ++t)
+        {
+          std::uint32_t k = 0;
+          for (int s = 0; s < predict_depths_[t]; ++s)
+          {
+            const auto& node = predict_nodes_[predict_bases_[t] + k];
+            k = node.left + (codes[(i - begin) * d + node.feature] > node.split_code);
+          }
+          z += predict_values_[predict_bases_[t] + k];
+        }
+        scores[i] = z;
+      }
+    }
+  }
+
   std::vector<std::uint32_t> hardNegatives(const CrossFitScorer::Input& in, const std::vector<std::uint32_t>& winners,
                                            const std::vector<float>& s, double hard_fraction, std::size_t* precursors)
   {
@@ -769,44 +809,14 @@ namespace OpenMS::OpenDIA
         for (const auto& error : fold_errors)
           if (error) std::rethrow_exception(error);
       }
-      // EXP: dump one final-round model and its held-out rows for a local replay.
-      if (const char* dump_dir = std::getenv("OPENDIA_EXP_GBM_DUMP"); dump_dir && round == rounds && !fits.empty())
-      {
-        const auto& ff = fits.front();
-        std::filesystem::create_directories(dump_dir);
-        std::ofstream model(std::filesystem::path(dump_dir) / "model.bin", std::ios::binary);
-        const std::uint64_t magic = 0x4f44494147424d31ULL;
-        const std::uint64_t feature_count = d;
-        const std::uint64_t row_count = ff.va.size();
-        model.write(reinterpret_cast<const char*>(&magic), sizeof magic);
-        model.write(reinterpret_cast<const char*>(&feature_count), sizeof feature_count);
-        model.write(reinterpret_cast<const char*>(&row_count), sizeof row_count);
-        model.write(reinterpret_cast<const char*>(&ff.model.init), sizeof ff.model.init);
-        const std::uint64_t tree_count = ff.model.trees().size();
-        model.write(reinterpret_cast<const char*>(&tree_count), sizeof tree_count);
-        for (const auto& tree : ff.model.trees())
-        {
-          const std::uint64_t node_count = tree.size();
-          model.write(reinterpret_cast<const char*>(&node_count), sizeof node_count);
-          for (const auto& node : tree)
-          {
-            model.write(reinterpret_cast<const char*>(&node.feature), sizeof node.feature);
-            model.write(reinterpret_cast<const char*>(&node.threshold), sizeof node.threshold);
-            model.write(reinterpret_cast<const char*>(&node.left), sizeof node.left);
-            model.write(reinterpret_cast<const char*>(&node.right), sizeof node.right);
-            model.write(reinterpret_cast<const char*>(&node.value), sizeof node.value);
-          }
-        }
-        std::ofstream rows(std::filesystem::path(dump_dir) / "rows.bin", std::ios::binary);
-        rows.write(reinterpret_cast<const char*>(&feature_count), sizeof feature_count);
-        rows.write(reinterpret_cast<const char*>(&row_count), sizeof row_count);
-        for (std::uint32_t r : ff.va)
-          rows.write(reinterpret_cast<const char*>(in.features.data() + static_cast<std::size_t>(r) * d), static_cast<std::streamsize>(d * sizeof(float)));
-      }
       // Each row gets the score of its fold's model (one pass over the rows for all folds).
-#pragma omp parallel for num_threads(threads) schedule(static)
-      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
-        next[r] = static_cast<float>(fits[in.fold[r]].model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
+      std::vector<double> fold_scores(n);
+      for (std::uint8_t f = 0; f < n_folds; ++f)
+      {
+        fits[f].model.predictRows(in.features.data(), n, d, fold_scores.data(), threads);
+        for (std::size_t r = 0; r < n; ++r)
+          if (in.fold[r] == f) next[r] = static_cast<float>(fold_scores[r]);
+      }
       for (std::uint8_t f = 0; f < n_folds; ++f)
       {
         const HistGBM& model = fits[f].model;
