@@ -827,6 +827,7 @@ protected:
     // Per-run outputs of a final result: optional features and the candidate evidence.
     const auto writeRun = [&](const std::string& name, OpenDIA::RunResult& result, double seconds, int threads, const Say& say)
     {
+      SysInfo::setOmpThreadsOfThisThread(threads);
       const std::string features_path = out_dir + "/" + name + ".features.tsv";
       if (features_out && !writeFeatures_(features_path, library, result))
       {
@@ -1144,6 +1145,7 @@ protected:
     const auto since = [](std::chrono::steady_clock::time_point start)
     { return std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()); };
     logInfo_("");
+    SysInfo::setOmpThreadsOfThisThread(options.threads);
     const auto reporting_start = std::chrono::steady_clock::now();
     const auto quantification = OpenDIA::quantify(library, results, reporting);
     for (const auto& warning : quantification.inference_warnings)
