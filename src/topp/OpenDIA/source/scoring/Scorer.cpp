@@ -194,6 +194,32 @@ namespace OpenMS::OpenDIA
       }
     }
 
+    template <typename T>
+    OPENDIA_SIMD_CLONES void denseLayerRelu(const T* in, std::size_t n, const double* weights, const double* bias,
+                                            std::size_t width, double* out)
+    {
+      constexpr std::size_t BLOCK = 16;
+      std::size_t start = 0;
+      for (; start + BLOCK <= width; start += BLOCK)
+      {
+        double sums[BLOCK];
+        std::copy_n(bias + start, BLOCK, sums);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+          const double x = in[i];
+          const double* col = weights + i * width + start;
+          for (std::size_t j = 0; j < BLOCK; ++j) sums[j] += col[j] * x;
+        }
+        for (std::size_t j = 0; j < BLOCK; ++j) out[start + j] = sums[j] > 0.0 ? sums[j] : 0.0;
+      }
+      for (std::size_t j = start; j < width; ++j)
+      {
+        double sum = bias[j];
+        for (std::size_t i = 0; i < n; ++i) sum += weights[i * width + j] * in[i];
+        out[j] = sum > 0.0 ? sum : 0.0;
+      }
+    }
+
     // Two full rows share each weight. The caller checks that width is a multiple of 16.
     // Keep the original input order for each sum (including across the positive/negative boundary).
     template <typename T>
@@ -220,14 +246,41 @@ namespace OpenMS::OpenDIA
         std::copy_n(b, BLOCK, out2 + start);
       }
     }
+
+    template <typename T>
+    OPENDIA_SIMD_CLONES void densePairRelu(const T* in1, const T* in2, std::size_t n, const double* weights,
+                                           const double* bias, std::size_t width, double* out1, double* out2)
+    {
+      constexpr std::size_t BLOCK = 16;
+      for (std::size_t start = 0; start < width; start += BLOCK)
+      {
+        double a[BLOCK], b[BLOCK];
+        std::copy_n(bias + start, BLOCK, a);
+        std::copy_n(a, BLOCK, b);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+          const double x = in1[i], y = in2[i];
+          const double* col = weights + i * width + start;
+          for (std::size_t j = 0; j < BLOCK; ++j)
+          {
+            a[j] += col[j] * x;
+            b[j] += col[j] * y;
+          }
+        }
+        for (std::size_t j = 0; j < BLOCK; ++j)
+        {
+          out1[start + j] = a[j] > 0.0 ? a[j] : 0.0;
+          out2[start + j] = b[j] > 0.0 ? b[j] : 0.0;
+        }
+      }
+    }
   }
 
   OPENDIA_SIMD_CLONES void WhitenedNetwork::embed(const Transposed& t, const float* z, double* h, double* act, double* u) const
   {
     const double* c1 = parameters_.data() + hidden_ * dimension_;
     const double* c2 = c1 + hidden_ + embed_ * hidden_;
-    denseLayer(z, dimension_, t.w1.data(), c1, hidden_, act);
-    for (std::size_t j = 0; j < hidden_; ++j) act[j] = act[j] > 0.0 ? act[j] : 0.0;
+    denseLayerRelu(z, dimension_, t.w1.data(), c1, hidden_, act);
     for (std::size_t i = 0; i < dimension_; ++i) h[i] = z[i];
     denseLayer(act, hidden_, t.w2.data(), c2, embed_, u);
     for (std::size_t e = 0; e < embed_; ++e) h[dimension_ + e] = std::tanh(u[e]);
@@ -321,8 +374,7 @@ namespace OpenMS::OpenDIA
           if (static_cast<std::size_t>(r + 1) < n) embed(t, row(r + 1), embedding(r + 1), a + hidden_, u);
           continue;
         }
-        densePair(row(r), row(r + 1), dimension_, t.w1.data(), c1, hidden_, a, a + hidden_);
-        for (std::size_t j = 0; j < 2 * hidden_; ++j) a[j] = a[j] > 0.0 ? a[j] : 0.0;
+        densePairRelu(row(r), row(r + 1), dimension_, t.w1.data(), c1, hidden_, a, a + hidden_);
         densePair(a, a + hidden_, hidden_, t.w2.data(), c2, embed_, u, u + embed_);
         for (std::size_t l = 0; l < 2; ++l)
         {
