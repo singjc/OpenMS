@@ -142,10 +142,15 @@ namespace OpenMS::OpenDIA
     }
     scratch_mz_.resize(h.peaks);
     scratch_intensity_.resize(h.peaks);
-    for (std::size_t i = 0; i < h.peaks; ++i)
+    const auto signed_peaks = static_cast<std::ptrdiff_t>(h.peaks);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if(h.peaks >= 65536)
+#endif
+    for (std::ptrdiff_t i = 0; i < signed_peaks; ++i)
     {
-      scratch_mz_[i] = spectrum[i].getMZ();
-      scratch_intensity_[i] = spectrum[i].getIntensity();
+      const std::size_t k = static_cast<std::size_t>(i);
+      scratch_mz_[k] = spectrum[k].getMZ();
+      scratch_intensity_[k] = spectrum[k].getIntensity();
     }
     put(out_buffer_, scratch_mz_.data(), h.peaks);
     put(out_buffer_, scratch_intensity_.data(), h.peaks);
@@ -225,10 +230,15 @@ namespace OpenMS::OpenDIA
     out.setIMPeakType(static_cast<IMPeakType>(h.im_peak_type));
     out.setPrecursors(std::move(precursors));
     out.resize(h.peaks);
-    for (std::size_t i = 0; i < h.peaks; ++i)
+    const auto signed_peaks = static_cast<std::ptrdiff_t>(h.peaks);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if(h.peaks >= 65536)
+#endif
+    for (std::ptrdiff_t i = 0; i < signed_peaks; ++i)
     {
-      out[i].setMZ(mz[i]);
-      out[i].setIntensity(intensity[i]);
+      const std::size_t k = static_cast<std::size_t>(i);
+      out[k].setMZ(mz[k]);
+      out[k].setIntensity(intensity[k]);
     }
   }
 
