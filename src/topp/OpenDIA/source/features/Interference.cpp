@@ -447,11 +447,14 @@ namespace OpenMS::OpenDIA
 #pragma omp parallel for num_threads(threads) schedule(dynamic, 1)
       for (std::ptrdiff_t b = 0; b < n_buckets; ++b)
       {
-        std::sort(order.begin() + bucket_start[b], order.begin() + bucket_start[b + 1], [&](std::uint32_t x, std::uint32_t y)
+        const auto first = order.begin() + bucket_start[b];
+        const auto last = order.begin() + bucket_start[b + 1];
+        const auto before = [&](std::uint32_t x, std::uint32_t y)
         {
           if (windows[x].rt_start != windows[y].rt_start) return windows[x].rt_start < windows[y].rt_start;
           return x < y;
-        });
+        };
+        if (!std::is_sorted(first, last, before)) std::sort(first, last, before);
       }
 
       // Windows without an isolation window, or without a claimant, keep zeros and the plain library cosine.
