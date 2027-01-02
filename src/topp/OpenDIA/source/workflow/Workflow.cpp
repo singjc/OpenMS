@@ -401,6 +401,20 @@ namespace OpenMS::OpenDIA
       return threshold;
     }
 
+    std::size_t experimentPruneK()
+    {
+      static const std::size_t k = []
+      {
+        const char* value = std::getenv("OPENDIA_EXP_PRUNE_K");
+        if (value == nullptr || *value == '\0') return WINDOW_PRUNE_K;
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(value, &end, 10);
+        if (end == value || *end != '\0' || parsed == 0) return WINDOW_PRUNE_K;
+        return static_cast<std::size_t>(parsed);
+      }();
+      return k;
+    }
+
     std::string unmodified(const std::string& sequence)
     {
       try
@@ -2017,7 +2031,8 @@ namespace OpenMS::OpenDIA
       candidates.reserve(result.windows.size());
       for (const auto& w : result.windows) candidates.push_back({w.precursor, w.peak, lib.precursors[w.precursor].decoy});
       const auto fit = WindowPrune::fit(candidates, *claim_rank, rt_tolerance_s);
-      const auto kept = WindowPrune::keep(candidates, WINDOW_PRUNE_K, fit, rt_tolerance_s);
+      const std::size_t prune_k = experimentPruneK();
+      const auto kept = WindowPrune::keep(candidates, prune_k, fit, rt_tolerance_s);
       std::size_t precursor_count = 0;
       for (std::size_t i = 0; i < candidates.size(); ++i)
         if (i == 0 || candidates[i].precursor != candidates[i - 1].precursor) ++precursor_count;
@@ -2031,7 +2046,7 @@ namespace OpenMS::OpenDIA
       }
       say("Window prune fit: " + std::string(fit.valid ? "fitted weights" : "too few rows, all windows kept") +
           " positives=" + std::to_string(fit.positives) + " negatives=" + std::to_string(fit.negatives));
-      say("Window prune: k=" + std::to_string(WINDOW_PRUNE_K) + " windows_before=" + std::to_string(before) +
+      say("Window prune: k=" + std::to_string(prune_k) + " windows_before=" + std::to_string(before) +
           " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursor_count) +
           " train_pos=" + std::to_string(fit.positives) + " train_neg=" + std::to_string(fit.negatives));
     }
