@@ -72,18 +72,15 @@ namespace OpenMS::OpenDIA
       a_to_b.fill(-1);
       b_to_a.fill(-1);
       bool any = false;
-      // Only the sb.count sorted positions take part. Unused positions hold m/z 0, which can pass the test when tol x m
-      // rounds to m (a subnormal m), so the mask drops them.
-      const std::uint32_t valid = (1U << sb.count) - 1U;
       for (std::size_t ia = 0; ia < sa.count; ++ia)
       {
         const double m = sa.mz[ia];
         const double half = tol * m;
-        std::uint8_t hit[K];
-        for (std::size_t p = 0; p < K; ++p) hit[p] = std::abs(m - sb.mz[p]) <= half;  // exact form of the reference test
         std::uint32_t mask = 0;
-        for (std::size_t p = 0; p < K; ++p) mask |= static_cast<std::uint32_t>(hit[p]) << p;
-        mask &= valid;
+        for (std::size_t p = 0; p < sb.count; ++p)
+        {
+          if (std::abs(m - sb.mz[p]) <= half) mask |= 1U << p;  // exact form of the reference test
+        }
         if (mask == 0) continue;
         any = true;
         const auto i = static_cast<std::int8_t>(sa.slot[ia]);
@@ -240,6 +237,7 @@ namespace OpenMS::OpenDIA
     void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
                        const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n)
     {
+      if (best.empty()) return;
       claims.clear();
       // (distance, window, precursor) is a total order, so the nearest set does not depend on the input order.
       const auto nearer = [](const Candidate& x, const Candidate& y)
