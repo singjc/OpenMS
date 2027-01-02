@@ -239,7 +239,8 @@ namespace OpenMS::OpenDIA
     */
     void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
                        const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims,
-                       std::vector<Claim>& shared_cache, std::vector<std::uint8_t>& shared_state, float* o, Counts& n)
+                       std::vector<Claim>& shared_cache, std::vector<std::uint8_t>& shared_result,
+                       std::vector<std::uint32_t>& shared_generation, std::uint32_t generation, float* o, Counts& n)
     {
       if (best.empty()) return;
       claims.clear();
@@ -272,13 +273,14 @@ namespace OpenMS::OpenDIA
           n.pairs += b.windows;
           Claim claim;
           const std::size_t cache_pos = b.pos;
-          if (shared_state[cache_pos] == 0)
+          if (shared_generation[cache_pos] != generation)
           {
             claim.pos = b.pos;
-            shared_state[cache_pos] = sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a) ? 1 : 2;
+            shared_generation[cache_pos] = generation;
+            shared_result[cache_pos] = sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a) ? 1 : 2;
             shared_cache[cache_pos] = claim;
           }
-          if (shared_state[cache_pos] == 2) continue;
+          if (shared_result[cache_pos] == 2) continue;
           claim = shared_cache[cache_pos];
           n.links += b.windows;
           claim.precursor = b.precursor;
@@ -603,7 +605,9 @@ namespace OpenMS::OpenDIA
           std::vector<std::uint8_t> seen(h - g, 0);
           std::vector<Claim> claim_buffer;
           std::vector<Claim> shared_cache;
-          std::vector<std::uint8_t> shared_state;
+          std::vector<std::uint8_t> shared_result;
+          std::vector<std::uint32_t> shared_generation;
+          std::uint32_t generation = 0;
           // Per bin, this thread's last scan start. Its windows come in rising rt_start, so a bin's start (the first entry
           // whose running-max rt_end reaches a.rt_start) usually only moves forward: a gallop from the last start replaces
           // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order. Above
@@ -620,7 +624,9 @@ namespace OpenMS::OpenDIA
             const Precursor& pa = precursors[a.precursor];
             seen_window.clear();
             shared_cache.resize(h - g);
-            shared_state.assign(h - g, 0);
+            shared_result.resize(h - g);
+            shared_generation.resize(h - g, 0);
+            ++generation;
             const double rt_from_all = a.rt_start - widest_all;
             const double rt_from_claimants = a.rt_start - widest_claimants;
             // An entry passes when its window is of another precursor, its peak range overlaps a's and (with mobility)
@@ -665,13 +671,13 @@ namespace OpenMS::OpenDIA
             for (const std::uint32_t q : seen_window) seen[q] = 0;
             if (plain)
             {
-              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer, shared_cache, shared_state,
+              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer, shared_cache, shared_result, shared_generation, generation,
                             plain->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, counts);
               red_plain.clear(local_pid);
             }
             if (filtered)
             {
-              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer, shared_cache, shared_state,
+              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer, shared_cache, shared_result, shared_generation, generation,
                             filtered->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, plain ? ignored : counts);
               red_filtered.clear(local_pid);
             }
