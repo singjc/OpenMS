@@ -534,7 +534,7 @@ namespace OpenMS::OpenDIA
   {
     if (!predict_bases_.empty())
     {
-      std::array<std::uint8_t, 256> codes{};
+      std::array<std::uint8_t, 256> codes;
       // Code = number of split thresholds <= x (as std::upper_bound), NaN = 255. Binary search without branches over
       // the padded thresholds of each feature that has splits.
       for (std::size_t u = 0; u < predict_features_.size(); ++u)
