@@ -385,6 +385,22 @@ namespace OpenMS::OpenDIA
       return " rss_mb=" + std::to_string(now / 1024) + " peak_mb=" + std::to_string(peak / 1024);
     }
 
+    /// Experiment only (OPENDIA_EXP_INTERFERENCE_COELUTION, unset = off): windows with a search coelution below the
+    /// value do not enter the interference resolver and keep zero interference features.
+    std::optional<double> experimentInterferenceCoelution()
+    {
+      static const std::optional<double> threshold = []() -> std::optional<double>
+      {
+        const char* value = std::getenv("OPENDIA_EXP_INTERFERENCE_COELUTION");
+        if (value == nullptr || *value == '\0') return std::nullopt;
+        char* end = nullptr;
+        const double parsed = std::strtod(value, &end);
+        if (end == value || *end != '\0' || !std::isfinite(parsed)) return std::nullopt;
+        return parsed;
+      }();
+      return threshold;
+    }
+
     std::string unmodified(const std::string& sequence)
     {
       try
@@ -2363,14 +2379,32 @@ namespace OpenMS::OpenDIA
       const auto t_i = std::chrono::steady_clock::now();
       const double rt_bin_seconds = 2.0 * options_.grid_half_width_s / InterferenceResolver::BINS;
       const double im_link_width = cal.has_im ? 2.0 * cal.im_tolerance : 0.0;
+      // Group positions that enter the resolver. With the experiment, gw is compacted in place (it is not read after
+      // this step), so the gate needs no second window array.
+      std::vector<std::size_t> active(members.size());
+      std::iota(active.begin(), active.end(), std::size_t{0});
+      if (const auto coelution_threshold = experimentInterferenceCoelution())
+      {
+        std::size_t kept = 0;
+        for (std::size_t j = 0; j < members.size(); ++j)
+        {
+          const double c = windows[members[j]].peak.coelution;
+          if (!(std::isfinite(c) && c >= *coelution_threshold)) continue;
+          if (kept != j) gw[kept] = std::move(gw[j]);
+          active[kept++] = j;
+        }
+        gw.resize(kept);
+        active.resize(kept);
+      }
       std::vector<float> group_interference, group_claims;
       if (claims_on)
       {
-        std::vector<double> gr(members.size()), go(members.size());
-        std::vector<std::uint64_t> gf(members.size());
-        for (std::size_t j = 0; j < members.size(); ++j)
+        std::vector<double> gr(active.size()), go(active.size());
+        std::vector<std::uint64_t> gf(active.size());
+        for (std::size_t a = 0; a < active.size(); ++a)
         {
-          const std::size_t i = members[j];
+          const std::size_t j = a;
+          const std::size_t i = members[active[a]];
           const auto pi = windows[i].precursor;
           const double rank = (*claim_rank)[2 * pi], apex = (*claim_rank)[2 * pi + 1];
           go[j] = std::isfinite(rank) ? rank : -std::numeric_limits<double>::infinity();
@@ -2381,18 +2415,18 @@ namespace OpenMS::OpenDIA
         const InterferenceResolver::ClaimFilter cf{&gr, &go, &gf};
         group_interference = InterferenceResolver::computeWithClaims(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, &st.interference,
                                                                      im_link_width, cf, group_claims);
-        for (std::size_t j = 0; j < members.size(); ++j)
+        for (std::size_t a = 0; a < active.size(); ++a)
           for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
-            claim_block[members[j] * InterferenceResolver::FEATURES + k] = group_claims[j * InterferenceResolver::FEATURES + k];
+            claim_block[members[active[a]] * InterferenceResolver::FEATURES + k] = group_claims[a * InterferenceResolver::FEATURES + k];
       }
       else
       {
         group_interference = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, &st.interference,
                                                            im_link_width);
       }
-      for (std::size_t j = 0; j < members.size(); ++j)
+      for (std::size_t a = 0; a < active.size(); ++a)
         for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
-          interference[members[j] * InterferenceResolver::FEATURES + k] = group_interference[j * InterferenceResolver::FEATURES + k];
+          interference[members[active[a]] * InterferenceResolver::FEATURES + k] = group_interference[a * InterferenceResolver::FEATURES + k];
       st.interference_s = seconds(t_i);
     };
     {
