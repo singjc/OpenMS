@@ -72,15 +72,18 @@ namespace OpenMS::OpenDIA
       a_to_b.fill(-1);
       b_to_a.fill(-1);
       bool any = false;
+      // Only the sb.count sorted positions take part. Unused positions hold m/z 0, which can pass the test when tol x m
+      // rounds to m (a subnormal m), so the mask drops them.
+      const std::uint32_t valid = (1U << sb.count) - 1U;
       for (std::size_t ia = 0; ia < sa.count; ++ia)
       {
         const double m = sa.mz[ia];
         const double half = tol * m;
+        std::uint8_t hit[K];
+        for (std::size_t p = 0; p < K; ++p) hit[p] = std::abs(m - sb.mz[p]) <= half;  // exact form of the reference test
         std::uint32_t mask = 0;
-        for (std::size_t p = 0; p < sb.count; ++p)
-        {
-          if (std::abs(m - sb.mz[p]) <= half) mask |= 1U << p;  // exact form of the reference test
-        }
+        for (std::size_t p = 0; p < K; ++p) mask |= static_cast<std::uint32_t>(hit[p]) << p;
+        mask &= valid;
         if (mask == 0) continue;
         any = true;
         const auto i = static_cast<std::int8_t>(sa.slot[ia]);
@@ -235,7 +238,8 @@ namespace OpenMS::OpenDIA
       when no partner shares a fragment, so the row keeps its default (zeros and the plain library cosine).
     */
     void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
-                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n)
+                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims,
+                       std::vector<Claim>& shared_cache, std::vector<std::uint8_t>& shared_state, float* o, Counts& n)
     {
       if (best.empty()) return;
       claims.clear();
@@ -267,7 +271,15 @@ namespace OpenMS::OpenDIA
           const Candidate& b = best[tested];
           n.pairs += b.windows;
           Claim claim;
-          if (!sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a)) continue;
+          const std::size_t cache_pos = b.pos;
+          if (shared_state[cache_pos] == 0)
+          {
+            claim.pos = b.pos;
+            shared_state[cache_pos] = sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a) ? 1 : 2;
+            shared_cache[cache_pos] = claim;
+          }
+          if (shared_state[cache_pos] == 2) continue;
+          claim = shared_cache[cache_pos];
           n.links += b.windows;
           claim.precursor = b.precursor;
           claim.pos = b.pos;
@@ -590,6 +602,8 @@ namespace OpenMS::OpenDIA
           std::vector<std::uint32_t> seen_window;  ///< Windows (group positions) already counted for a, to skip repeats.
           std::vector<std::uint8_t> seen(h - g, 0);
           std::vector<Claim> claim_buffer;
+          std::vector<Claim> shared_cache;
+          std::vector<std::uint8_t> shared_state;
           // Per bin, this thread's last scan start. Its windows come in rising rt_start, so a bin's start (the first entry
           // whose running-max rt_end reaches a.rt_start) usually only moves forward: a gallop from the last start replaces
           // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order. Above
@@ -605,6 +619,8 @@ namespace OpenMS::OpenDIA
             const Window& a = windows[ai];
             const Precursor& pa = precursors[a.precursor];
             seen_window.clear();
+            shared_cache.resize(h - g);
+            shared_state.assign(h - g, 0);
             const double rt_from_all = a.rt_start - widest_all;
             const double rt_from_claimants = a.rt_start - widest_claimants;
             // An entry passes when its window is of another precursor, its peak range overlaps a's and (with mobility)
@@ -649,13 +665,13 @@ namespace OpenMS::OpenDIA
             for (const std::uint32_t q : seen_window) seen[q] = 0;
             if (plain)
             {
-              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer, shared_cache, shared_state,
                             plain->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, counts);
               red_plain.clear(local_pid);
             }
             if (filtered)
             {
-              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer, shared_cache, shared_state,
                             filtered->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, plain ? ignored : counts);
               red_filtered.clear(local_pid);
             }
