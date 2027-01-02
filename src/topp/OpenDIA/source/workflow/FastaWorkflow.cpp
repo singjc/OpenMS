@@ -528,6 +528,7 @@ namespace OpenMS::OpenDIA
         std::vector<std::string> traml(pairs);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           if (!lib.precursors[i].decoy) traml[pair_of[i]] = lib.precursors[i].sequence + "/" + std::to_string(lib.precursors[i].charge);
+        lib = {};
         const std::string partial = paths.survey + "." + std::to_string(SysInfo::getProcessId()) + "." +
                                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
         {
