@@ -24,6 +24,9 @@
 #include <stdexcept>
 #include <thread>
 #include <cassert>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 
 namespace OpenMS::OpenDIA
 {
@@ -765,6 +768,40 @@ namespace OpenMS::OpenDIA
         for (auto& t : workers) t.join();
         for (const auto& error : fold_errors)
           if (error) std::rethrow_exception(error);
+      }
+      // EXP: dump one final-round model and its held-out rows for a local replay.
+      if (const char* dump_dir = std::getenv("OPENDIA_EXP_GBM_DUMP"); dump_dir && round == rounds && !fits.empty())
+      {
+        const auto& ff = fits.front();
+        std::filesystem::create_directories(dump_dir);
+        std::ofstream model(std::filesystem::path(dump_dir) / "model.bin", std::ios::binary);
+        const std::uint64_t magic = 0x4f44494147424d31ULL;
+        const std::uint64_t feature_count = d;
+        const std::uint64_t row_count = ff.va.size();
+        model.write(reinterpret_cast<const char*>(&magic), sizeof magic);
+        model.write(reinterpret_cast<const char*>(&feature_count), sizeof feature_count);
+        model.write(reinterpret_cast<const char*>(&row_count), sizeof row_count);
+        model.write(reinterpret_cast<const char*>(&ff.model.init), sizeof ff.model.init);
+        const std::uint64_t tree_count = ff.model.trees().size();
+        model.write(reinterpret_cast<const char*>(&tree_count), sizeof tree_count);
+        for (const auto& tree : ff.model.trees())
+        {
+          const std::uint64_t node_count = tree.size();
+          model.write(reinterpret_cast<const char*>(&node_count), sizeof node_count);
+          for (const auto& node : tree)
+          {
+            model.write(reinterpret_cast<const char*>(&node.feature), sizeof node.feature);
+            model.write(reinterpret_cast<const char*>(&node.threshold), sizeof node.threshold);
+            model.write(reinterpret_cast<const char*>(&node.left), sizeof node.left);
+            model.write(reinterpret_cast<const char*>(&node.right), sizeof node.right);
+            model.write(reinterpret_cast<const char*>(&node.value), sizeof node.value);
+          }
+        }
+        std::ofstream rows(std::filesystem::path(dump_dir) / "rows.bin", std::ios::binary);
+        rows.write(reinterpret_cast<const char*>(&feature_count), sizeof feature_count);
+        rows.write(reinterpret_cast<const char*>(&row_count), sizeof row_count);
+        for (std::uint32_t r : ff.va)
+          rows.write(reinterpret_cast<const char*>(in.features.data() + static_cast<std::size_t>(r) * d), static_cast<std::streamsize>(d * sizeof(float)));
       }
       // Each row gets the score of its fold's model (one pass over the rows for all folds).
 #pragma omp parallel for num_threads(threads) schedule(static)
